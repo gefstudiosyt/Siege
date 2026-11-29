@@ -799,8 +799,8 @@ public final class HordeManager {
 
     /** Base mode: a placed outpost with five forms and a four-branch skill tree. */
     public static final class Base {
-        private static final int MAX_LEVEL = 5;
-        private static final String[] FORMS = {"Camp", "Outpost", "Fort", "Stronghold", "Citadel"};
+        private static final String[] FORMS = {
+                "Camp", "Outpost", "Fort", "Stronghold", "Citadel", "Bastion", "Sanctum", "Legend"};
         private static final Block[] WALLS = {
                 Blocks.DIRT, Blocks.COBBLESTONE, Blocks.STONE_BRICKS, Blocks.DEEPSLATE_BRICKS, Blocks.OBSIDIAN};
         public static final String[] BRANCHES = {"Defense", "Combat", "Industry", "Survival"};
@@ -821,15 +821,21 @@ public final class HordeManager {
 
         public static String info(MinecraftServer server) {
             HordeState s = HordeState.get(server);
-            String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/5)";
+            String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/" + maxLevel(s) + ")";
             String text = "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
                     + ", base: " + form + ", base points: " + s.basePoints + ", skill points: " + s.skillPoints;
-            if (s.baseLevel > 0 && s.baseLevel < MAX_LEVEL) text += ", next form costs " + cost(s);
+            if (s.baseLevel > 0 && s.baseLevel < maxLevel(s)) text += ", next form costs " + cost(s);
             return text;
         }
 
+        /** Easy 5 forms, Normal 6, Hard 7, Nightmare 8. */
+        private static int maxLevel(HordeState s) {
+            return 4 + s.baseDifficulty.costFactor();
+        }
+
         private static int cost(HordeState s) {
-            return s.baseLevel * s.baseDifficulty.costFactor();
+            // The bonus forms are cheap, so all of them can be reached within the campaign.
+            return s.baseLevel >= 5 ? 2 : s.baseLevel * s.baseDifficulty.costFactor();
         }
 
         /** Each method returns a message for the player. */
@@ -900,7 +906,7 @@ public final class HordeManager {
             HordeState s = HordeState.get(server);
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot upgrade during a horde.";
-            if (s.baseLevel >= MAX_LEVEL) return "Your base is already a Citadel.";
+            if (s.baseLevel >= maxLevel(s)) return "Your base is already a " + FORMS[s.baseLevel - 1] + ", the highest form.";
             if (s.basePoints < cost(s)) return "You need " + cost(s) + " base points. You have " + s.basePoints + ".";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
@@ -1014,7 +1020,7 @@ public final class HordeManager {
 
         /** Never flattens terrain: it only fills open space, ground and earlier base blocks. */
         private static void build(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty) {
-            Block wall = WALLS[tier - 1];
+            Block wall = WALLS[Math.min(tier, WALLS.length) - 1];
             if (tier == 1) {
                 // Easy 9x9 dirt, Normal 5x5 dirt, Hard and Nightmare only the marker.
                 int radius = difficulty == HordeState.Level.BASE_EASY ? 4
@@ -1056,6 +1062,18 @@ public final class HordeManager {
                     put(level, origin.offset(x, 0, z), tier >= 5 ? Blocks.GLOWSTONE : Blocks.TORCH);
                 }
             }
+            // Bastion: an outer wall. Sanctum: lit outer towers. Legend: a third, taller wall.
+            if (tier >= 6) ring(level, origin, 9, 3, Blocks.OBSIDIAN);
+            if (tier >= 7) {
+                for (int x : new int[]{-9, 9}) {
+                    for (int z : new int[]{-9, 9}) {
+                        for (int y = 3; y <= 6; y++) put(level, origin.offset(x, y, z), Blocks.OBSIDIAN);
+                        put(level, origin.offset(x, 7, z), Blocks.SEA_LANTERN);
+                    }
+                }
+            }
+            if (tier >= 8) ring(level, origin, 11, 5, Blocks.CRYING_OBSIDIAN);
+
             put(level, origin.offset(-5, 0, -5), Blocks.CRAFTING_TABLE);
             put(level, origin.offset(-4, 0, -5), Blocks.FURNACE);
             if (tier >= 3) put(level, origin.offset(4, 0, -5), Blocks.ANVIL);
@@ -1066,6 +1084,18 @@ public final class HordeManager {
                 BlockState state = Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.NORTH);
                 level.setBlock(door, state.setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER), 18);
                 level.setBlock(door.above(), state.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER), 18);
+            }
+        }
+
+        /** A square wall with a gap for the entrance. */
+        private static void ring(ServerLevel level, BlockPos origin, int radius, int height, Block block) {
+            for (int x = -radius; x <= radius; x++) {
+                for (int z = -radius; z <= radius; z++) {
+                    if (Math.max(Math.abs(x), Math.abs(z)) != radius) continue;
+                    for (int y = 0; y < height; y++) {
+                        if (!(x == 0 && z > 0 && y < 2)) put(level, origin.offset(x, y, z), block);
+                    }
+                }
             }
         }
 
