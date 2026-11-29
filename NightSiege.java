@@ -53,12 +53,32 @@ public final class NightSiege implements ModInitializer {
         });
 
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> handler.getPlayer().sendSystemMessage(
-                Component.literal("[Night Siege] Difficulty: " + HordeState.get(server).difficulty.label
+                Component.literal("[Night Siege] Difficulty: " + (HordeState.get(server).baseMode
+                        ? HordeState.get(server).baseDifficulty : HordeState.get(server).difficulty).label
                         + ". Type /horde menu to change it.")));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
                 Commands.literal("horde")
-                        .then(Commands.literal("menu").executes(ctx -> openMenu(ctx.getSource().getPlayerOrException())))
+                        .then(Commands.literal("base")
+                                .executes(ctx -> reply(ctx.getSource(), HordeManager.Base.info(ctx.getSource().getServer())))
+                                .then(Commands.literal("menu").executes(ctx ->
+                                        openMenu(ctx.getSource().getPlayerOrException(), true)))
+                                .then(Commands.literal("on").requires(NightSiege::mayControl).executes(ctx -> {
+                                    ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                    boolean wasOn = HordeState.get(player.server).baseMode;
+                                    reply(ctx.getSource(), HordeManager.Base.enable(player));
+                                    // Offer the difficulty choice as soon as the mode switches on.
+                                    if (!wasOn && HordeState.get(player.server).baseMode) openMenu(player, true);
+                                    return 1;
+                                }))
+                                .then(Commands.literal("off").requires(NightSiege::mayControl).executes(ctx ->
+                                        reply(ctx.getSource(), HordeManager.Base.disable(ctx.getSource().getServer()))))
+                                .then(Commands.literal("upgrade").requires(NightSiege::mayControl).executes(ctx ->
+                                        reply(ctx.getSource(), HordeManager.Base.upgrade(ctx.getSource().getServer()))))
+                                .then(Commands.literal("repair").requires(NightSiege::mayControl).executes(ctx ->
+                                        reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getServer())))))
+                        .then(Commands.literal("menu").executes(ctx -> openMenu(ctx.getSource().getPlayerOrException(),
+                                HordeState.get(ctx.getSource().getServer()).baseMode)))
                         .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
                         .then(Commands.literal("start").requires(NightSiege::mayControl)
                                 .then(Commands.argument("day", IntegerArgumentType.integer(1))
@@ -106,18 +126,21 @@ public final class NightSiege implements ModInitializer {
     private static final int SUPPLY_SLOT = 4;
 
     /** A chest-style menu, so it needs no custom screen code. */
-    private static int openMenu(ServerPlayer player) {
-        HordeState.Level current = HordeState.get(player.server).difficulty;
+    private static int openMenu(ServerPlayer player, boolean forBase) {
+        HordeState state = HordeState.get(player.server);
+        HordeState.Level current = forBase ? state.baseDifficulty : state.difficulty;
+        HordeState.Level first = forBase ? HordeState.Level.BASE_EASY : HordeState.Level.EASY;
         SimpleContainer items = new SimpleContainer(9);
         HordeState.Level[] levels = HordeState.Level.values();
-        for (int i = 0; i < levels.length; i++) {
-            HordeState.Level l = levels[i];
+        for (int i = 0; i < SLOTS.length; i++) {
+            HordeState.Level l = levels[first.ordinal() + i];
             ItemStack stack = new ItemStack(ICONS[i]);
             stack.set(DataComponents.CUSTOM_NAME, Component.literal(l.label + (l == current ? " (selected)" : "")));
             stack.set(DataComponents.LORE, new ItemLore(List.of(
                     Component.literal("Enemy count: " + percent(l.count)),
                     Component.literal("Enemy health: " + percent(l.health)),
-                    Component.literal("Melee damage: " + percent(l.melee)))));
+                    Component.literal("Melee damage: " + percent(l.melee)),
+                    Component.literal(forBase ? "Base points per wave: " + l.points() : ""))));
             items.setItem(SLOTS[i], stack);
         }
         boolean supply = HordeState.get(player.server).supplyMode;
@@ -129,8 +152,8 @@ public final class NightSiege implements ModInitializer {
                 Component.literal("you turn this off. Click to switch."))));
         items.setItem(SUPPLY_SLOT, toggle);
         player.openMenu(new SimpleMenuProvider(
-                (id, inventory, p) -> new DifficultyMenu(id, inventory, items),
-                Component.literal("Horde settings")));
+                (id, inventory, p) -> new DifficultyMenu(id, inventory, items, first),
+                Component.literal(forBase ? "Base difficulty" : "Horde settings")));
         return 1;
     }
 
@@ -139,8 +162,11 @@ public final class NightSiege implements ModInitializer {
     }
 
     private static final class DifficultyMenu extends ChestMenu {
-        DifficultyMenu(int id, Inventory inventory, SimpleContainer items) {
+        private final HordeState.Level first;
+
+        DifficultyMenu(int id, Inventory inventory, SimpleContainer items, HordeState.Level first) {
             super(MenuType.GENERIC_9x1, id, inventory, items, 1);
+            this.first = first;
         }
 
         /** Never moves items; a click on an icon picks that difficulty. */
@@ -155,7 +181,7 @@ public final class NightSiege implements ModInitializer {
             }
             for (int i = 0; i < SLOTS.length; i++) {
                 if (SLOTS[i] == slot) {
-                    choose(serverPlayer, HordeState.Level.values()[i]);
+                    choose(serverPlayer, HordeState.Level.values()[first.ordinal() + i]);
                     return;
                 }
             }
@@ -189,10 +215,18 @@ public final class NightSiege implements ModInitializer {
         player.closeContainer();
         if (!canChange(player)) return;
         HordeState s = HordeState.get(server);
-        s.difficulty = level;
+        if (level.isBase()) s.baseDifficulty = level;
+        else s.difficulty = level;
         s.setDirty();
         server.getPlayerList().broadcastSystemMessage(Component.literal("[Night Siege] Difficulty set to "
-                + level.label + (s.hordes.isEmpty() ? "." : ", starting with the next horde.")), false);
+                + level.label + (level.isBase() != s.baseMode ? (level.isBase()
+                ? ". It applies when base mode is on." : ". It applies when base mode is off.")
+                : s.hordes.isEmpty() ? "." : ", starting with the next horde.")), false);
+    }
+
+    private static int reply(CommandSourceStack source, String message) {
+        source.sendSuccess(() -> Component.literal("[Night Siege] " + message), false);
+        return 1;
     }
 
     private static int status(CommandSourceStack source) {
@@ -200,7 +234,7 @@ public final class NightSiege implements ModInitializer {
         int day = HordeManager.currentDay(server);
         HordeState s = HordeState.get(server);
         int left = s.hordes.stream().mapToInt(Horde::remaining).sum();
-        source.sendSuccess(() -> Component.literal("Day " + day + ", difficulty: " + s.difficulty.label + ", active hordes: " + s.hordes.size()
+        source.sendSuccess(() -> Component.literal("Day " + day + ", difficulty: " + (s.baseMode ? s.baseDifficulty.label : s.difficulty.label) + ", active hordes: " + s.hordes.size()
                 + ", enemies left: " + left + (s.completed ? " (challenge complete)" : "")), false);
         return 1;
     }

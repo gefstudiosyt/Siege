@@ -18,7 +18,12 @@ public final class HordeState extends SavedData {
         EASY("Easy", 0.6, 0.75, 0.7, -1),
         NORMAL("Normal", 1.0, 1.0, 1.0, 0),
         HARD("Hard", 1.4, 1.35, 1.25, 1),
-        NIGHTMARE("Nightmare", 2.0, 1.75, 1.6, 2);
+        NIGHTMARE("Nightmare", 2.0, 1.75, 1.6, 2),
+        // Base mode only. All are harder than NIGHTMARE; keep them last and in order.
+        BASE_EASY("Base Easy", 2.25, 2.0, 1.8, 2),
+        BASE_NORMAL("Base Normal", 2.75, 2.5, 2.25, 3),
+        BASE_HARD("Base Hard", 3.5, 3.0, 2.75, 3),
+        BASE_NIGHTMARE("Base Nightmare", 4.5, 4.0, 3.5, 4);
 
         public final String label;
         public final double count, health, melee;
@@ -32,6 +37,15 @@ public final class HordeState extends SavedData {
             this.gear = gear;
         }
 
+        public boolean isBase() {
+            return ordinal() >= BASE_EASY.ordinal();
+        }
+
+        /** Base points earned for beating a wave: 1 to 4. */
+        public int points() {
+            return isBase() ? ordinal() - BASE_EASY.ordinal() + 1 : 1;
+        }
+
         static Level byName(String name) {
             for (Level l : values()) if (l.name().equals(name)) return l;
             return NORMAL;
@@ -39,6 +53,7 @@ public final class HordeState extends SavedData {
     }
 
     public Level difficulty = Level.NORMAL;
+    public Level baseDifficulty = Level.BASE_EASY;
     public long startDay = -1;
     public int lastWaveDay = 0;
     /** Ticks left before the announced wave arrives, or -1. */
@@ -46,6 +61,11 @@ public final class HordeState extends SavedData {
     public int warningDay = 0;
     public boolean completed = false;
     public boolean supplyMode = false;
+    public boolean baseMode = false;
+    /** 0 means no base has been built yet. */
+    public int baseLevel = 0;
+    public int basePoints = 0;
+    public long basePos = 0;
     /** Tactics seen in the last wave: "high", "covered", "ranged", "melee". */
     public final Set<String> tactics = new HashSet<>();
     /** One entry per player in supply mode, holding the items set aside for them. */
@@ -72,6 +92,12 @@ public final class HordeState extends SavedData {
         ListTag list = tag.getList("hordes", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) s.hordes.add(Horde.load(list.getCompound(i)));
         s.supplyMode = tag.getBoolean("supplyMode");
+        s.baseMode = tag.getBoolean("baseMode");
+        Level chosen = Level.byName(tag.getString("baseDifficulty"));
+        if (chosen.isBase()) s.baseDifficulty = chosen;
+        s.baseLevel = tag.getInt("baseLevel");
+        s.basePoints = tag.getInt("basePoints");
+        s.basePos = tag.getLong("basePos");
         for (String t : tag.getString("tactics").split(",")) if (!t.isEmpty()) s.tactics.add(t);
         ListTag saved = tag.getList("players", Tag.TAG_COMPOUND);
         for (int i = 0; i < saved.size(); i++) {
@@ -105,6 +131,11 @@ public final class HordeState extends SavedData {
         for (Horde h : hordes) list.add(h.save());
         tag.put("hordes", list);
         tag.putBoolean("supplyMode", supplyMode);
+        tag.putBoolean("baseMode", baseMode);
+        tag.putString("baseDifficulty", baseDifficulty.name());
+        tag.putInt("baseLevel", baseLevel);
+        tag.putInt("basePoints", basePoints);
+        tag.putLong("basePos", basePos);
         tag.putString("tactics", String.join(",", tactics));
         Set<UUID> ids = new HashSet<>(stash.keySet());
         ids.addAll(owed.keySet());
