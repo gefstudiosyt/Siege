@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "nightsiege",
+  "version": "${version}",
+  "name": "Night Siege",
+  "description": "A 100-day escalating horde survival challenge.",
+  "environment": "*",
+  "entrypoints": { "main": ["dev.nightsiege.NightSiege"] },
+  "mixins": ["nightsiege.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
