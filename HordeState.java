@@ -76,6 +76,9 @@ public final class HordeState extends SavedData {
     public int basePoints = 0;
     public long basePos = 0;
     public int skillPoints = 0;
+    /** Night event for the current wave, or empty. */
+    public String event = "";
+    public int lastEventDay = 0;
     /** Unlocked tiers in each branch: defense, combat, industry, survival. */
     public final int[] skills = new int[4];
     /** Tactics seen in the last wave: "high", "covered", "ranged", "melee". */
@@ -111,6 +114,8 @@ public final class HordeState extends SavedData {
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
+        s.event = tag.getString("event");
+        s.lastEventDay = tag.getInt("lastEventDay");
         int[] unlocked = tag.getIntArray("skills");
         System.arraycopy(unlocked, 0, s.skills, 0, Math.min(unlocked.length, s.skills.length));
         for (String t : tag.getString("tactics").split(",")) if (!t.isEmpty()) s.tactics.add(t);
@@ -152,6 +157,8 @@ public final class HordeState extends SavedData {
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
+        tag.putString("event", event);
+        tag.putInt("lastEventDay", lastEventDay);
         tag.putIntArray("skills", skills.clone());
         tag.putString("tactics", String.join(",", tactics));
         Set<UUID> ids = new HashSet<>(stash.keySet());

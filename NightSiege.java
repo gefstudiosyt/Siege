@@ -1,6 +1,8 @@
 package dev.nightsiege;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
@@ -80,6 +82,12 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), HordeManager.Base.upgrade(ctx.getSource().getServer()))))
                                 .then(Commands.literal("repair").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getServer())))))
+                        .then(Commands.literal("event").requires(NightSiege::mayControl)
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                HordeManager.Events.NAMES, builder))
+                                        .executes(ctx -> triggerEvent(ctx.getSource(),
+                                                StringArgumentType.getString(ctx, "name")))))
                         .then(Commands.literal("menu").executes(ctx -> openMenu(ctx.getSource().getPlayerOrException(),
                                 HordeState.get(ctx.getSource().getServer()).baseMode)))
                         .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
@@ -285,6 +293,25 @@ public final class NightSiege implements ModInitializer {
         public ItemStack quickMoveStack(Player player, int slot) {
             return ItemStack.EMPTY;
         }
+    }
+
+    /** For testing: starts an event immediately. */
+    private static int triggerEvent(CommandSourceStack source, String name)
+            throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (!HordeManager.Events.NAMES.contains(name)) {
+            return reply(source, "Events: " + String.join(", ", HordeManager.Events.NAMES));
+        }
+        MinecraftServer server = source.getServer();
+        HordeState s = HordeState.get(server);
+        if (name.equals("supply") || name.equals("settlement")) {
+            ServerPlayer player = source.getPlayerOrException();
+            boolean made = HordeManager.Events.spawnSite(server, s, player, name.equals("settlement"));
+            return made ? 1 : reply(source, "No suitable spot found. Move and try again.");
+        }
+        HordeManager.stop(server);
+        s.event = name;
+        HordeManager.start(server, Math.max(2, HordeManager.currentDay(server)));
+        return reply(source, "Started event: " + name);
     }
 
     private static int reply(CommandSourceStack source, String message) {

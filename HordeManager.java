@@ -6,6 +6,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -89,6 +90,7 @@ public final class HordeManager {
             return;
         }
         List<ServerPlayer> players = overworldPlayers(server);
+        Events.lengthenNight(server, s);
 
         if (s.warningTicks >= 0 && !players.isEmpty()) {
             if (s.warningTicks % 200 == 0 && s.warningTicks > 0) {
@@ -100,6 +102,7 @@ public final class HordeManager {
 
         if (++ticks % 20 != 0) return;
         if (!busy(server)) checkSchedule(server, s, players);
+        if (!busy(server)) Events.daytime(server, s, players);
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
         for (Iterator<Horde> it = s.hordes.iterator(); it.hasNext(); ) {
             Horde h = it.next();
@@ -108,6 +111,7 @@ public final class HordeManager {
                 h.bar.removeAllPlayers();
                 it.remove();
                 learn(s, h);
+                if (s.hordes.isEmpty()) s.event = "";
                 if (s.baseMode) {
                     Base.onWaveWon(server, s, h, members(h, players));
                 }
@@ -144,6 +148,8 @@ public final class HordeManager {
         s.warningTicks = warning;
         s.setDirty();
         announce(players, "Day " + s.warningDay + ": a horde is approaching!");
+        s.event = Events.rollNight(server, s, s.warningDay);
+        if (!s.event.isEmpty()) announce(players, Events.warning(s.event));
         for (ServerPlayer p : players) {
             p.playNotifySound(SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 64f, 1f);
         }
@@ -181,6 +187,7 @@ public final class HordeManager {
             if (c.adaptiveHordes) adapt(s, mobs, day, wave.equipment, group);
 
             if (c.specialMobs) addSpecials(s, h, mobs, day, scale, group.size());
+            Events.addToWave(s.event, h, mobs, day, scale);
             Collections.shuffle(mobs);
 
             // Bosses go first so the active-mob cap never holds them back.
@@ -216,6 +223,7 @@ public final class HordeManager {
         // Mobs in unloaded chunks are removed when they next load.
         s.hordes.clear();
         s.warningTicks = -1;
+        s.event = "";
         s.setDirty();
     }
 
@@ -257,6 +265,10 @@ public final class HordeManager {
                 }
                 aggro(mob, target);
                 ability(level, s, h, mob, target, group);
+                if (s.event.equals("bloodmoon")) {
+                    mob.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 40, 0, false, false));
+                    mob.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, 40, 0, false, false));
+                }
             } else if (h.missing.merge(id, 1, Integer::sum) > MISSING_LIMIT_SECONDS) {
                 // Stuck in an unloaded chunk or another dimension: spawn a replacement.
                 h.queue.addFirst(h.alive.remove(id));
@@ -395,7 +407,8 @@ public final class HordeManager {
         STALKER("Stalker", "minecraft:zombie", 1.2, 1.25, 1.3, 1.0),
         DEMOLISHER("Demolisher", "minecraft:zombie", 2.0, 1.0, 1.0, 1.15),
         WARDEN_MUTANT("Warden Mutant", "minecraft:ravager", 2.0, 1.1, 1.2, 1.25),
-        SIEGE_TITAN("Siege Titan", "minecraft:zombie", 15.0, 0.95, 2.0, 3.0);
+        SIEGE_TITAN("Siege Titan", "minecraft:zombie", 15.0, 0.95, 2.0, 3.0),
+        HUNTER("The Hunter", "minecraft:vindicator", 5.0, 1.15, 1.2, 1.25);
 
         final String label, base;
         final double health, speed, damage, size;
@@ -430,7 +443,7 @@ public final class HordeManager {
         void apply(Mob mob) {
             mob.addTag(tag());
             mob.setCustomName(Component.literal(label));
-            mob.setCustomNameVisible(this == WARDEN_MUTANT || this == SIEGE_TITAN);
+            mob.setCustomNameVisible(this == WARDEN_MUTANT || this == SIEGE_TITAN || this == HUNTER);
             if (mob instanceof Zombie zombie) zombie.setBaby(false);
             scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), health);
             scaleAttribute(mob.getAttribute(Attributes.MOVEMENT_SPEED), speed);
@@ -484,6 +497,11 @@ public final class HordeManager {
                         mob.getNavigation().moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.0);
                     }
                 }
+                breakWalls(level, mob, target, 4f, 2);
+            }
+            case HUNTER -> {
+                if (!target.isCreative()) mob.setTarget(target);
+                mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 40, 0, false, false));
                 breakWalls(level, mob, target, 4f, 2);
             }
             case SIEGE_TITAN -> breakWalls(level, mob, target, 4f, 5);
@@ -733,13 +751,18 @@ public final class HordeManager {
 
         /** Marked items are the ones supply mode allows. */
         static void give(ServerPlayer p, Item item, int count, boolean marked) {
+            ItemStack stack = stack(item, count, marked);
+            if (!p.getInventory().add(stack)) p.drop(stack, false);
+        }
+
+        static ItemStack stack(Item item, int count, boolean marked) {
             ItemStack stack = new ItemStack(item, count);
             if (marked) {
                 CompoundTag mark = new CompoundTag();
                 mark.putBoolean(MARK, true);
                 stack.set(DataComponents.CUSTOM_DATA, CustomData.of(mark));
             }
-            if (!p.getInventory().add(stack)) p.drop(stack, false);
+            return stack;
         }
 
         private static void starterKit(ServerPlayer p) {
@@ -1065,6 +1088,147 @@ public final class HordeManager {
             AABB space = new AABB(pos);
             if (block != Blocks.TORCH && level.players().stream().anyMatch(p -> p.getBoundingBox().intersects(space))) return;
             level.setBlock(pos, block.defaultBlockState(), 3);
+        }
+    }
+
+    /** Night events change a wave; day events add something to find in the world. */
+    public static final class Events {
+        public static final List<String> NAMES = List.of("assault", "bloodmoon", "siege", "hunt", "supply", "settlement");
+
+        /** Harder difficulties see events more often. */
+        private static boolean happens(MinecraftServer server, HordeState s) {
+            HordeState.Level d = s.baseMode ? s.baseDifficulty : s.difficulty;
+            int tier = d.isBase() ? d.ordinal() - HordeState.Level.BASE_EASY.ordinal() : d.ordinal();
+            return server.overworld().getRandom().nextDouble() < 0.25 + 0.17 * tier;
+        }
+
+        static String rollNight(MinecraftServer server, HordeState s, int day) {
+            if (!Config.get().events || day < 6 || day >= Config.get().finalDay || !happens(server, s)) return "";
+            List<String> options = new ArrayList<>(List.of("assault", "bloodmoon"));
+            if (day >= 16) options.add("siege");
+            if (day >= 20) options.add("hunt");
+            return options.get(server.overworld().getRandom().nextInt(options.size()));
+        }
+
+        static String warning(String event) {
+            return switch (event) {
+                case "assault" -> "WARNING: Horde Assault. A much larger wave is coming.";
+                case "bloodmoon" -> "WARNING: Blood Moon. A long night, and enemies are faster and stronger.";
+                case "siege" -> "WARNING: Siege Night. Wall breakers are coming.";
+                case "hunt" -> "WARNING: The Hunt. Something is tracking you, and walls will not stop it.";
+                default -> "";
+            };
+        }
+
+        static void addToWave(String event, Horde h, List<Horde.Pending> mobs, int day, double scale) {
+            switch (event) {
+                case "assault" -> {
+                    int extra = Math.max(4, mobs.size() / 2);
+                    for (int i = 0; i < extra; i++) mobs.add(new Horde.Pending("minecraft:zombie", 0));
+                }
+                case "bloodmoon" -> addSpecial(mobs, Variant.RUNNER, day, 1, 4, scale);
+                case "siege" -> {
+                    addSpecial(mobs, Variant.DEMOLISHER, day, 1, 2 + day / 25, scale);
+                    addSpecial(mobs, Variant.BRUTE, day, 1, 2, scale);
+                }
+                case "hunt" -> h.queue.add(new Horde.Pending(Variant.HUNTER.id(), 0));
+                default -> {
+                }
+            }
+            Collections.shuffle(mobs);
+        }
+
+        /** A Blood Moon night passes at half speed. */
+        static void lengthenNight(MinecraftServer server, HordeState s) {
+            if (!s.event.equals("bloodmoon") || s.hordes.isEmpty() || server.getTickCount() % 2 != 0) return;
+            ServerLevel level = server.overworld();
+            long time = level.getDayTime() % 24000L;
+            if (time >= 13000 && time < 23000 && level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT)) {
+                level.setDayTime(level.getDayTime() - 1);
+            }
+        }
+
+        /** At most one roll per day, on mornings without a horde. */
+        static void daytime(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
+            Config c = Config.get();
+            int day = currentDay(server);
+            long time = server.overworld().getDayTime() % 24000L;
+            if (!c.events || players.isEmpty() || day < 3 || day <= s.lastEventDay || time < 1000 || time > 6000) return;
+            if (day >= c.firstHordeDay && (day - c.firstHordeDay) % c.daysBetweenHordes == 0) return;
+            s.lastEventDay = day;
+            s.setDirty();
+            if (!happens(server, s)) return;
+            RandomSource random = server.overworld().getRandom();
+            ServerPlayer near = players.get(random.nextInt(players.size()));
+            spawnSite(server, s, near, random.nextInt(3) == 0);
+        }
+
+        /** Creates a supply drop or lost settlement 60 to 100 blocks from the player. */
+        public static boolean spawnSite(MinecraftServer server, HordeState s, ServerPlayer player, boolean settlement) {
+            ServerLevel level = server.overworld();
+            RandomSource random = level.getRandom();
+            for (int attempt = 0; attempt < 32; attempt++) {
+                double angle = random.nextDouble() * Math.PI * 2;
+                double distance = 60 + random.nextDouble() * 40;
+                int x = (int) Math.floor(player.getX() + Math.cos(angle) * distance);
+                int z = (int) Math.floor(player.getZ() + Math.sin(angle) * distance);
+                if (!level.hasChunkAt(new BlockPos(x, 0, z))) continue;
+                BlockPos pos = new BlockPos(x, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z), z);
+                BlockState here = level.getBlockState(pos);
+                if (!here.canBeReplaced() || !here.getFluidState().isEmpty()
+                        || !level.getBlockState(pos.below()).blocksMotion()) continue;
+
+                if (settlement) {
+                    for (int dx = -3; dx <= 3; dx++) {
+                        for (int dz = -3; dz <= 3; dz++) Base.floor(level, pos.offset(dx, -1, dz), Blocks.COBBLESTONE);
+                    }
+                    for (int dx : new int[]{-3, 3}) {
+                        for (int dz : new int[]{-3, 3}) Base.put(level, pos.offset(dx, 0, dz), Blocks.TORCH);
+                    }
+                    Base.put(level, pos.offset(2, 0, 0), Blocks.CAMPFIRE);
+                }
+                level.setBlock(pos, Blocks.BARREL.defaultBlockState(), 3);
+                if (level.getBlockEntity(pos) instanceof BarrelBlockEntity barrel) fill(barrel, s.supplyMode, settlement);
+
+                if (settlement) {
+                    defender(level, EntityType.IRON_GOLEM, pos.offset(-2, 0, 0));
+                    defender(level, EntityType.VILLAGER, pos.offset(0, 0, 2));
+                    defender(level, EntityType.VILLAGER, pos.offset(0, 0, -2));
+                } else {
+                    for (int dx : new int[]{-3, 3}) guard(level, EntityType.ZOMBIE, pos.offset(dx, 0, 0));
+                    for (int dz : new int[]{-3, 3}) guard(level, EntityType.SKELETON, pos.offset(0, 0, dz));
+                }
+                announce(overworldPlayers(server), (settlement ? "A lost settlement was spotted" : "A supply drop landed")
+                        + " at X " + pos.getX() + ", Y " + pos.getY() + ", Z " + pos.getZ());
+                return true;
+            }
+            return false;
+        }
+
+        private static void fill(BarrelBlockEntity barrel, boolean marked, boolean settlement) {
+            Item[] items = {Items.BREAD, Items.ARROW, Items.IRON_INGOT, Items.GOLDEN_APPLE, Items.COBBLESTONE};
+            int[] counts = {16, 32, 8, 2, 64};
+            for (int i = 0; i < items.length; i++) {
+                barrel.setItem(i * 2, Supply.stack(items[i], counts[i], marked));
+            }
+            if (settlement) barrel.setItem(13, Supply.stack(Items.DIAMOND, 3, marked));
+        }
+
+        private static <T extends Mob> T defender(ServerLevel level, EntityType<T> type, BlockPos pos) {
+            T mob = type.create(level);
+            if (mob == null) return null;
+            mob.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0f, 0f);
+            mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), MobSpawnType.EVENT, null);
+            mob.setPersistenceRequired();
+            if (mob instanceof IronGolem golem) golem.setPlayerCreated(true);
+            if (level.noCollision(mob)) level.addFreshEntity(mob);
+            return mob;
+        }
+
+        /** Ordinary hostile mobs, not part of any horde. Helmets stop them burning. */
+        private static <T extends Mob> void guard(ServerLevel level, EntityType<T> type, BlockPos pos) {
+            T mob = defender(level, type, pos);
+            if (mob != null) mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
         }
     }
 }
