@@ -124,14 +124,16 @@ public final class HordeManager {
         for (List<ServerPlayer> group : group(overworldPlayers(server))) {
             Horde h = new Horde();
             h.day = day;
+            h.difficulty = s.difficulty;
             group.forEach(p -> h.players.add(p.getUUID()));
 
-            double scale = c.enemyCountMultiplier * (1 + c.extraPlayerScaling * (group.size() - 1));
+            double scale = c.enemyCountMultiplier * h.difficulty.count * (1 + c.extraPlayerScaling * (group.size() - 1));
             if (day > c.finalDay) scale *= 1 + (day - c.finalDay) / 50.0;
             List<Horde.Pending> mobs = new ArrayList<>();
             for (Map.Entry<String, Integer> e : wave.mobs.entrySet()) {
                 int count = (int) Math.round(e.getValue() * scale);
-                for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(e.getKey(), wave.equipment));
+                int gear = wave.equipment == 0 ? 0 : Math.max(1, Math.min(4, wave.equipment + h.difficulty.gear));
+                for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(e.getKey(), gear));
             }
             Collections.shuffle(mobs);
 
@@ -249,6 +251,10 @@ public final class HordeManager {
         AttributeInstance follow = mob.getAttribute(Attributes.FOLLOW_RANGE);
         if (follow != null && follow.getBaseValue() < 80) follow.setBaseValue(80);
         if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
+        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health);
+        scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee);
+        mob.setHealth(mob.getMaxHealth());
+        // Must come after the health change: it starts the wither at partial health.
         if (mob instanceof WitherBoss wither) wither.makeInvulnerable();
 
         // Register before adding, so the load event does not treat it as stale.
@@ -259,6 +265,10 @@ public final class HordeManager {
         }
         aggro(mob, target);
         return true;
+    }
+
+    private static void scaleAttribute(AttributeInstance attribute, double factor) {
+        if (attribute != null) attribute.setBaseValue(attribute.getBaseValue() * factor);
     }
 
     private static BlockPos findSpot(ServerLevel level, ServerPlayer target, Mob mob, String type) {

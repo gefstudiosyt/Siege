@@ -26,6 +26,8 @@ public final class Horde {
 
     public int day;
     public int total;
+    /** Fixed when the wave starts. */
+    public HordeState.Level difficulty = HordeState.Level.NORMAL;
     public final Set<UUID> players = new HashSet<>();
     public final Deque<Pending> queue = new ArrayDeque<>();
     public final Map<UUID, Pending> alive = new HashMap<>();
@@ -42,6 +44,7 @@ public final class Horde {
         CompoundTag tag = new CompoundTag();
         tag.putInt("day", day);
         tag.putInt("total", total);
+        tag.putString("difficulty", difficulty.name());
         ListTag p = new ListTag();
         for (UUID id : players) {
             CompoundTag t = new CompoundTag();
@@ -66,6 +69,7 @@ public final class Horde {
         Horde h = new Horde();
         h.day = tag.getInt("day");
         h.total = tag.getInt("total");
+        h.difficulty = HordeState.Level.byName(tag.getString("difficulty"));
         ListTag p = tag.getList("players", Tag.TAG_COMPOUND);
         for (int i = 0; i < p.size(); i++) h.players.add(p.getCompound(i).getUUID("id"));
         ListTag q = tag.getList("queue", Tag.TAG_COMPOUND);

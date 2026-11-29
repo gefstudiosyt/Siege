@@ -13,6 +13,32 @@ import java.util.List;
 
 /** Campaign progress, saved with the world. */
 public final class HordeState extends SavedData {
+    /** count = enemy numbers, health and melee = mob stats, gear = equipment tier shift. */
+    public enum Level {
+        EASY("Easy", 0.6, 0.75, 0.7, -1),
+        NORMAL("Normal", 1.0, 1.0, 1.0, 0),
+        HARD("Hard", 1.4, 1.35, 1.25, 1),
+        NIGHTMARE("Nightmare", 2.0, 1.75, 1.6, 2);
+
+        public final String label;
+        public final double count, health, melee;
+        public final int gear;
+
+        Level(String label, double count, double health, double melee, int gear) {
+            this.label = label;
+            this.count = count;
+            this.health = health;
+            this.melee = melee;
+            this.gear = gear;
+        }
+
+        static Level byName(String name) {
+            for (Level l : values()) if (l.name().equals(name)) return l;
+            return NORMAL;
+        }
+    }
+
+    public Level difficulty = Level.NORMAL;
     public long startDay = -1;
     public int lastWaveDay = 0;
     /** Ticks left before the announced wave arrives, or -1. */
@@ -31,6 +57,7 @@ public final class HordeState extends SavedData {
     private static HordeState load(CompoundTag tag, HolderLookup.Provider registries) {
         HordeState s = new HordeState();
         s.startDay = tag.getLong("startDay");
+        s.difficulty = Level.byName(tag.getString("difficulty"));
         s.lastWaveDay = tag.getInt("lastWaveDay");
         s.warningTicks = tag.getInt("warningTicks");
         s.warningDay = tag.getInt("warningDay");
@@ -43,6 +70,7 @@ public final class HordeState extends SavedData {
     @Override
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putLong("startDay", startDay);
+        tag.putString("difficulty", difficulty.name());
         tag.putInt("lastWaveDay", lastWaveDay);
         tag.putInt("warningTicks", warningTicks);
         tag.putInt("warningDay", warningDay);
