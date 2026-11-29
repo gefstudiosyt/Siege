@@ -1,7 +1,22 @@
 package dev.nightsiege;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.resources.ResourceLocation;
@@ -56,6 +71,7 @@ public final class HordeManager {
         STALE.clear();
 
         HordeState s = HordeState.get(server);
+        Supply.tick(server, s);
         if (server.overworld().getDifficulty() == Difficulty.PEACEFUL) {
             s.hordes.forEach(h -> h.bar.removeAllPlayers());
             return;
@@ -78,6 +94,10 @@ public final class HordeManager {
             if (h.remaining() == 0) {
                 h.bar.removeAllPlayers();
                 it.remove();
+                learn(s, h);
+                if (s.supplyMode) {
+                    for (UUID id : h.players) s.owed.computeIfAbsent(id, k -> new ArrayList<>()).add(h.day);
+                }
                 announce(members(h, players), "The horde has been defeated!");
                 if (h.day >= Config.get().finalDay && s.hordes.isEmpty() && !s.completed) {
                     s.completed = true;
@@ -121,6 +141,13 @@ public final class HordeManager {
         Waves.Wave wave = Waves.forDay(server, Math.min(day, c.finalDay));
         if (wave == null) return;
 
+        int kills = s.meleeKills + s.rangedKills;
+        boolean enoughKills = c.adaptiveMobs && kills >= 10;
+        boolean vsRanged = enoughKills && s.rangedKills > kills * 0.6;
+        boolean vsMelee = enoughKills && s.meleeKills > kills * 0.6;
+        boolean vsHigh = c.adaptiveMobs && s.fightSeconds >= 30 && s.highSeconds > s.fightSeconds * 0.3;
+        List<EntityType<?>> modded = c.includeModdedMobs && day >= c.moddedMobFirstDay ? moddedMonsters() : List.of();
+
         for (List<ServerPlayer> group : group(overworldPlayers(server))) {
             Horde h = new Horde();
             h.day = day;
@@ -135,6 +162,29 @@ public final class HordeManager {
                 int gear = wave.equipment == 0 ? 0 : Math.max(1, Math.min(4, wave.equipment + h.difficulty.gear));
                 for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(e.getKey(), gear));
             }
+            int size = mobs.size();
+            if (vsMelee) addExtra(mobs, "minecraft:skeleton", size / 4, wave.equipment);
+            if (vsHigh) addExtra(mobs, "minecraft:spider", size / 4, 0);
+            if (!modded.isEmpty()) {
+                for (int i = 0; i < Math.round(size * c.moddedMobShare); i++) {
+                    EntityType<?> pick = modded.get(server.overworld().getRandom().nextInt(modded.size()));
+                    mobs.add(new Horde.Pending(BuiltInRegistries.ENTITY_TYPE.getKey(pick).toString(), 0));
+                }
+            }
+            if (vsRanged) h.speed = 1.2;
+            if (c.adaptiveMobs) {
+                // Armor value includes armor from other mods. Up to +45% health.
+                double armor = group.stream().mapToInt(ServerPlayer::getArmorValue).average().orElse(0);
+                h.toughness = 1 + Math.min(armor, 30) / 20.0 * 0.3;
+            }
+            for (Map.Entry<String, Integer> e : c.moddedMobs.entrySet()) {
+                ResourceLocation modded = ResourceLocation.tryParse(e.getKey());
+                // Entries for mods that are not installed are ignored.
+                if (modded == null || !BuiltInRegistries.ENTITY_TYPE.containsKey(modded) || day < e.getValue()) continue;
+                int count = (int) Math.max(1, Math.round(Math.min(8, 2 + (day - e.getValue()) / 10) * scale));
+                for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(e.getKey(), 0));
+            }
+            if (c.adaptiveHordes) adapt(s, mobs, day, wave.equipment, group);
             Collections.shuffle(mobs);
 
             // Bosses go first so the active-mob cap never holds them back.
@@ -149,7 +199,12 @@ public final class HordeManager {
             h.total = h.queue.size();
             s.hordes.add(h);
             announce(group, "The day " + day + " horde is here: " + h.total + " enemies!");
+            if (vsRanged) announce(group, "The horde learned from your arrows: it moves faster.");
+            if (vsMelee) announce(group, "The horde learned from your blade: more archers join.");
+            if (vsHigh) announce(group, "The horde saw you take high ground: more climbers join.");
+            if (h.toughness >= 1.15) announce(group, "Your armor has not gone unnoticed: enemies are tougher.");
         }
+        if (!s.hordes.isEmpty()) s.meleeKills = s.rangedKills = s.fightSeconds = s.highSeconds = 0;
     }
 
     public static void stop(MinecraftServer server) {
@@ -191,6 +246,10 @@ public final class HordeManager {
         }
 
         RandomSource random = level.getRandom();
+        h.seconds++;
+        if (group.stream().anyMatch(p -> level.canSeeSky(p.blockPosition())
+                && heightAboveGround(level, p) >= 4)) h.highSeconds++;
+        if (group.stream().anyMatch(p -> !level.canSeeSky(p.blockPosition()))) h.coveredSeconds++;
         for (UUID id : new ArrayList<>(h.alive.keySet())) {
             Entity e = level.getEntity(id);
             if (e instanceof Mob mob && mob.isAlive()) {
@@ -209,6 +268,20 @@ public final class HordeManager {
             }
         }
 
+        for (ServerPlayer p : group) {
+            int near = 0, below = 0;
+            for (UUID id : h.alive.keySet()) {
+                Entity e = level.getEntity(id);
+                if (e == null || e.distanceTo(p) > 40) continue;
+                near++;
+                if (p.getY() - e.getY() >= 5) below++;
+            }
+            if (near >= 3) {
+                s.fightSeconds++;
+                if (below * 2 > near) s.highSeconds++;
+            }
+        }
+
         int budget = Math.min(SPAWNS_PER_SECOND, h.queue.size());
         for (int i = 0; i < budget && h.alive.size() < c.maxActiveMobs && !h.queue.isEmpty(); i++) {
             Horde.Pending next = h.queue.poll();
@@ -221,10 +294,21 @@ public final class HordeManager {
     private static boolean spawn(ServerLevel level, Horde h, Horde.Pending pending, ServerPlayer target) {
         ResourceLocation id = ResourceLocation.tryParse(pending.type());
         Optional<EntityType<?>> type = id == null ? Optional.empty() : BuiltInRegistries.ENTITY_TYPE.getOptional(id);
-        Entity entity = type.map(t -> (Entity) t.create(level)).orElse(null);
+        Entity entity = null;
+        try {
+            if (type.isPresent()) entity = type.get().create(level);
+        } catch (Exception e) {
+            NightSiege.LOGGER.warn("Could not create {}", pending.type(), e);
+        }
         if (!(entity instanceof Mob mob)) {
             NightSiege.LOGGER.warn("Skipping unknown or non-mob entity {}", pending.type());
             if (entity != null) entity.discard();
+            return true;
+        }
+
+        boolean isModded = !id.getNamespace().equals("minecraft");
+        if (isModded && mob.getMaxHealth() > Config.get().moddedMobMaxHealth) {
+            mob.discard();
             return true;
         }
 
@@ -251,7 +335,8 @@ public final class HordeManager {
         AttributeInstance follow = mob.getAttribute(Attributes.FOLLOW_RANGE);
         if (follow != null && follow.getBaseValue() < 80) follow.setBaseValue(80);
         if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
-        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health);
+        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health * h.toughness);
+        scaleAttribute(mob.getAttribute(Attributes.MOVEMENT_SPEED), h.speed);
         scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee);
         mob.setHealth(mob.getMaxHealth());
         // Must come after the health change: it starts the wither at partial health.
@@ -265,6 +350,82 @@ public final class HordeManager {
         }
         aggro(mob, target);
         return true;
+    }
+
+    private static void addExtra(List<Horde.Pending> mobs, String type, int count, int gear) {
+        for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(type, gear));
+    }
+
+    /** Hostile mobs added by other mods, minus bosses and blacklisted ones. */
+    private static List<EntityType<?>> moddedMonsters() {
+        TagKey<EntityType<?>> bosses = TagKey.create(Registries.ENTITY_TYPE,
+                ResourceLocation.fromNamespaceAndPath("c", "bosses"));
+        List<String> blacklist = Config.get().moddedMobBlacklist;
+        List<EntityType<?>> found = new ArrayList<>();
+        for (EntityType<?> type : BuiltInRegistries.ENTITY_TYPE) {
+            ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
+            if (id.getNamespace().equals("minecraft") || type.getCategory() != MobCategory.MONSTER) continue;
+            if (type.is(bosses) || blacklist.contains(id.toString()) || blacklist.contains(id.getNamespace())) continue;
+            found.add(type);
+        }
+        return found;
+    }
+
+    public static void onDeath(LivingEntity entity, DamageSource source) {
+        if (!entity.getTags().contains(TAG) || !(source.getEntity() instanceof ServerPlayer player)) return;
+        HordeState s = HordeState.get(player.server);
+        if (source.getDirectEntity() == player) s.meleeKills++;
+        else s.rangedKills++;
+        s.setDirty();
+    }
+
+    /** Rough pillar or wall-top check: compares the player with the ground a few blocks away. */
+    private static int heightAboveGround(ServerLevel level, ServerPlayer p) {
+        int lowest = p.getBlockY();
+        int[][] offsets = {{5, 0}, {-5, 0}, {0, 5}, {0, -5}};
+        for (int[] o : offsets) {
+            lowest = Math.min(lowest, level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                    p.getBlockX() + o[0], p.getBlockZ() + o[1]));
+        }
+        return p.getBlockY() - lowest;
+    }
+
+    public static void onDeath(LivingEntity entity, DamageSource source) {
+        if (!entity.getTags().contains(TAG) || !(source.getEntity() instanceof ServerPlayer)) return;
+        HordeState s = HordeState.get(entity.getServer());
+        for (Horde h : s.hordes) {
+            if (!h.players.contains(source.getEntity().getUUID())) continue;
+            if (source.is(DamageTypeTags.IS_PROJECTILE)) h.rangedKills++;
+            else h.meleeKills++;
+        }
+    }
+
+    private static void learn(HordeState s, Horde h) {
+        s.tactics.clear();
+        if (h.seconds > 0 && h.highSeconds * 3 > h.seconds) s.tactics.add("high");
+        if (h.seconds > 0 && h.coveredSeconds * 2 > h.seconds) s.tactics.add("covered");
+        int kills = h.rangedKills + h.meleeKills;
+        if (kills >= 5) s.tactics.add(h.rangedKills * 2 > kills ? "ranged" : "melee");
+        s.setDirty();
+    }
+
+    /** Adds counters to the last wave's tactics, without introducing mobs before their normal day. */
+    private static void adapt(HordeState s, List<Horde.Pending> mobs, int day, int gear, List<ServerPlayer> group) {
+        int extra = Math.max(2, mobs.size() / 8);
+        List<String> notes = new ArrayList<>();
+        for (String tactic : s.tactics) {
+            String type = switch (tactic) {
+                case "high" -> day >= 42 ? "minecraft:phantom" : "minecraft:spider";
+                case "covered" -> day >= 6 ? "minecraft:creeper" : null;
+                case "ranged" -> day >= 8 ? "minecraft:spider" : null;
+                case "melee" -> day >= 4 ? "minecraft:skeleton" : null;
+                default -> null;
+            };
+            if (type == null) continue;
+            for (int i = 0; i < extra; i++) mobs.add(new Horde.Pending(type, gear));
+            notes.add(type.substring(type.indexOf(':') + 1) + "s");
+        }
+        if (!notes.isEmpty()) announce(group, "The horde has adapted: extra " + String.join(", ", notes));
     }
 
     private static void scaleAttribute(AttributeInstance attribute, double factor) {
@@ -388,6 +549,114 @@ public final class HordeManager {
             if (message.endsWith("approaching!")) {
                 p.connection.send(new ClientboundSetTitleTextPacket(Component.literal("A horde is approaching")));
             }
+        }
+    }
+
+    /** Supply-only mode: players may only carry items the mod gave them. */
+    public static final class Supply {
+        private static final String MARK = "nightsiege_supply";
+
+        static void tick(MinecraftServer server, HordeState s) {
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                if (!p.isAlive() || p.isCreative() || p.isSpectator()) continue;
+                UUID id = p.getUUID();
+                if (!s.supplyMode) {
+                    if (s.stash.containsKey(id)) restore(p, s);
+                    continue;
+                }
+                boolean isNew = !s.stash.containsKey(id);
+                List<ItemStack> stash = s.stash.computeIfAbsent(id, k -> new ArrayList<>());
+                Inventory inventory = p.getInventory();
+                for (int i = 0; i < inventory.getContainerSize(); i++) {
+                    ItemStack stack = inventory.getItem(i);
+                    if (stack.isEmpty() || isSupply(stack)) continue;
+                    // Set aside rather than deleted; returned when the mode is turned off.
+                    stash(stash, inventory.removeItemNoUpdate(i));
+                    s.setDirty();
+                }
+                if (isNew) {
+                    starterKit(p);
+                    s.setDirty();
+                }
+                List<Integer> days = s.owed.remove(id);
+                if (days != null) {
+                    days.forEach(day -> reward(p, day));
+                    s.setDirty();
+                }
+            }
+        }
+
+        public static void onRespawn(ServerPlayer p) {
+            if (HordeState.get(p.server).supplyMode && p.getInventory().isEmpty()) {
+                give(p, Items.STONE_SWORD, 1);
+                give(p, Items.BREAD, 4);
+            }
+        }
+
+        private static boolean isSupply(ItemStack stack) {
+            return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).contains(MARK);
+        }
+
+        private static void stash(List<ItemStack> stash, ItemStack stack) {
+            for (ItemStack other : stash) {
+                if (ItemStack.isSameItemSameComponents(other, stack)
+                        && other.getCount() + stack.getCount() <= other.getMaxStackSize()) {
+                    other.grow(stack.getCount());
+                    return;
+                }
+            }
+            stash.add(stack);
+        }
+
+        private static void restore(ServerPlayer p, HordeState s) {
+            Inventory inventory = p.getInventory();
+            for (int i = 0; i < inventory.getContainerSize(); i++) {
+                if (isSupply(inventory.getItem(i))) inventory.removeItemNoUpdate(i);
+            }
+            for (ItemStack stack : s.stash.remove(p.getUUID())) {
+                if (!inventory.add(stack)) p.drop(stack, false);
+            }
+            s.owed.remove(p.getUUID());
+            s.setDirty();
+        }
+
+        private static void give(ServerPlayer p, Item item, int count) {
+            ItemStack stack = new ItemStack(item, count);
+            CompoundTag mark = new CompoundTag();
+            mark.putBoolean(MARK, true);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(mark));
+            if (!p.getInventory().add(stack)) p.drop(stack, false);
+        }
+
+        private static void starterKit(ServerPlayer p) {
+            for (Item item : new Item[]{Items.STONE_SWORD, Items.BOW, Items.SHIELD, Items.LEATHER_HELMET,
+                    Items.LEATHER_CHESTPLATE, Items.LEATHER_LEGGINGS, Items.LEATHER_BOOTS}) give(p, item, 1);
+            give(p, Items.ARROW, 32);
+            give(p, Items.BREAD, 24);
+            give(p, Items.COBBLESTONE, 64);
+            give(p, Items.OAK_DOOR, 2);
+            give(p, Items.TORCH, 24);
+            p.sendSystemMessage(Component.literal("[Night Siege] Supply mode: you can only use what the mod gives you."));
+        }
+
+        private static void reward(ServerPlayer p, int day) {
+            give(p, Items.COOKED_BEEF, 16);
+            give(p, Items.ARROW, 32);
+            give(p, Items.COBBLESTONE, 64);
+            give(p, Items.TORCH, 8);
+            give(p, Items.GOLDEN_APPLE, 1 + day / 30);
+
+            boolean late = day >= 60;
+            Item[] armor = late
+                    ? new Item[]{Items.DIAMOND_HELMET, Items.DIAMOND_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_BOOTS}
+                    : new Item[]{Items.IRON_HELMET, Items.IRON_CHESTPLATE, Items.IRON_LEGGINGS, Items.IRON_BOOTS};
+            give(p, armor[p.getRandom().nextInt(armor.length)], 1);
+            if (day % 8 == 0 || day % 10 == 0) {
+                give(p, late ? Items.DIAMOND_SWORD : Items.IRON_SWORD, 1);
+                give(p, Items.BOW, 1);
+                give(p, Items.SHIELD, 1);
+            }
+            p.sendSystemMessage(Component.literal("[Night Siege] Supplies received for the day " + day + " wave."));
         }
     }
 }

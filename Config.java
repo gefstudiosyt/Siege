@@ -27,6 +27,18 @@ public final class Config {
     public float equipmentDropChance = 0.03f;
     public int finalWithers = 4;
     public boolean endlessMode = false;
+    public boolean adaptiveHordes = true;
+    /** Mobs from other mods, as "modid:mob" -> first day it can appear. */
+    public java.util.Map<String, Integer> moddedMobs = new java.util.LinkedHashMap<>();
+    public boolean adaptiveMobs = true;
+    public boolean includeModdedMobs = true;
+    public int moddedMobFirstDay = 10;
+    /** Extra modded enemies, as a share of the wave size. */
+    public double moddedMobShare = 0.15;
+    /** Modded mobs with more health than this are treated as bosses and left out. */
+    public float moddedMobMaxHealth = 100f;
+    /** Entity ids ("somemod:thing") or whole mods ("somemod"). */
+    public java.util.List<String> moddedMobBlacklist = new java.util.ArrayList<>();
 
     private static Config instance = new Config();
 
@@ -51,11 +63,14 @@ public final class Config {
     }
 
     private void sanitize() {
+        if (moddedMobs == null) moddedMobs = new java.util.LinkedHashMap<>();
         daysBetweenHordes = Math.max(1, daysBetweenHordes);
         firstHordeDay = Math.max(1, firstHordeDay);
         warningSeconds = Math.max(0, warningSeconds);
         minSpawnDistance = Math.max(8, minSpawnDistance);
         maxSpawnDistance = Math.max(minSpawnDistance, maxSpawnDistance);
         maxActiveMobs = Math.max(1, maxActiveMobs);
+        moddedMobShare = Math.max(0, Math.min(1, moddedMobShare));
+        if (moddedMobBlacklist == null) moddedMobBlacklist = new java.util.ArrayList<>();
     }
 }

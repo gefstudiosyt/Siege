@@ -4,6 +4,9 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -38,6 +41,12 @@ public final class NightSiege implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(HordeManager::tick);
         ServerEntityEvents.ENTITY_LOAD.register(HordeManager::onLoad);
         ServerEntityEvents.ENTITY_UNLOAD.register(HordeManager::onUnload);
+        ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
+
+        ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
+        ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (!alive) HordeManager.Supply.onRespawn(newPlayer);
+        });
 
         EntitySleepEvents.ALLOW_SLEEPING.register((player, pos) -> {
             MinecraftServer server = player.level().getServer();
@@ -90,6 +99,7 @@ public final class NightSiege implements ModInitializer {
 
     private static final Item[] ICONS = {Items.LIME_WOOL, Items.YELLOW_WOOL, Items.RED_WOOL, Items.WITHER_SKELETON_SKULL};
     private static final int[] SLOTS = {1, 3, 5, 7};
+    private static final int SUPPLY_SLOT = 4;
 
     /** A chest-style menu, so it needs no custom screen code. */
     private static int openMenu(ServerPlayer player) {
@@ -106,9 +116,17 @@ public final class NightSiege implements ModInitializer {
                     Component.literal("Melee damage: " + percent(l.melee)))));
             items.setItem(SLOTS[i], stack);
         }
+        boolean supply = HordeState.get(player.server).supplyMode;
+        ItemStack toggle = new ItemStack(Items.CHEST);
+        toggle.set(DataComponents.CUSTOM_NAME, Component.literal("Supply-only mode: " + (supply ? "ON" : "OFF")));
+        toggle.set(DataComponents.LORE, new ItemLore(List.of(
+                Component.literal("Only use what the mod gives you."),
+                Component.literal("Other items are set aside until"),
+                Component.literal("you turn this off. Click to switch."))));
+        items.setItem(SUPPLY_SLOT, toggle);
         player.openMenu(new SimpleMenuProvider(
                 (id, inventory, p) -> new DifficultyMenu(id, inventory, items),
-                Component.literal("Choose horde difficulty")));
+                Component.literal("Horde settings")));
         return 1;
     }
 
@@ -127,6 +145,10 @@ public final class NightSiege implements ModInitializer {
             // Undo whatever the client predicted.
             sendAllDataToRemote();
             if (!(player instanceof ServerPlayer serverPlayer)) return;
+            if (slot == SUPPLY_SLOT) {
+                toggleSupply(serverPlayer);
+                return;
+            }
             for (int i = 0; i < SLOTS.length; i++) {
                 if (SLOTS[i] == slot) {
                     choose(serverPlayer, HordeState.Level.values()[i]);
@@ -141,14 +163,27 @@ public final class NightSiege implements ModInitializer {
         }
     }
 
+    private static boolean canChange(ServerPlayer player) {
+        // Operators, or the owner of a singleplayer world even without cheats.
+        boolean allowed = player.hasPermissions(2) || player.server.isSingleplayerOwner(player.getGameProfile());
+        if (!allowed) player.sendSystemMessage(Component.literal("[Night Siege] Only an operator can change this."));
+        return allowed;
+    }
+
+    private static void toggleSupply(ServerPlayer player) {
+        player.closeContainer();
+        if (!canChange(player)) return;
+        HordeState s = HordeState.get(player.server);
+        s.supplyMode = !s.supplyMode;
+        s.setDirty();
+        player.server.getPlayerList().broadcastSystemMessage(
+                Component.literal("[Night Siege] Supply-only mode " + (s.supplyMode ? "ON" : "OFF")), false);
+    }
+
     private static void choose(ServerPlayer player, HordeState.Level level) {
         MinecraftServer server = player.server;
         player.closeContainer();
-        // Operators, or the owner of a singleplayer world even without cheats.
-        if (!player.hasPermissions(2) && !server.isSingleplayerOwner(player.getGameProfile())) {
-            player.sendSystemMessage(Component.literal("[Night Siege] Only an operator can change the difficulty."));
-            return;
-        }
+        if (!canChange(player)) return;
         HordeState s = HordeState.get(server);
         s.difficulty = level;
         s.setDirty();
