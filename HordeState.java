@@ -41,8 +41,17 @@ public final class HordeState extends SavedData {
             return ordinal() >= BASE_EASY.ordinal();
         }
 
-        /** Base points earned for beating a wave: 1 to 4. */
-        public int points() {
+        /** Skill points for beating a wave: scarcer on harder base difficulties. */
+        public int skillPoints() {
+            return switch (this) {
+                case BASE_EASY -> 3;
+                case BASE_NORMAL, BASE_HARD -> 2;
+                default -> 1;
+            };
+        }
+
+        /** Multiplies the cost of evolving the base: 1 to 4. */
+        public int costFactor() {
             return isBase() ? ordinal() - BASE_EASY.ordinal() + 1 : 1;
         }
 
@@ -66,6 +75,9 @@ public final class HordeState extends SavedData {
     public int baseLevel = 0;
     public int basePoints = 0;
     public long basePos = 0;
+    public int skillPoints = 0;
+    /** Unlocked tiers in each branch: defense, combat, industry, survival. */
+    public final int[] skills = new int[4];
     /** Tactics seen in the last wave: "high", "covered", "ranged", "melee". */
     public final Set<String> tactics = new HashSet<>();
     /** One entry per player in supply mode, holding the items set aside for them. */
@@ -98,6 +110,9 @@ public final class HordeState extends SavedData {
         s.baseLevel = tag.getInt("baseLevel");
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
+        s.skillPoints = tag.getInt("skillPoints");
+        int[] unlocked = tag.getIntArray("skills");
+        System.arraycopy(unlocked, 0, s.skills, 0, Math.min(unlocked.length, s.skills.length));
         for (String t : tag.getString("tactics").split(",")) if (!t.isEmpty()) s.tactics.add(t);
         ListTag saved = tag.getList("players", Tag.TAG_COMPOUND);
         for (int i = 0; i < saved.size(); i++) {
@@ -136,6 +151,8 @@ public final class HordeState extends SavedData {
         tag.putInt("baseLevel", baseLevel);
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
+        tag.putInt("skillPoints", skillPoints);
+        tag.putIntArray("skills", skills.clone());
         tag.putString("tactics", String.join(",", tactics));
         Set<UUID> ids = new HashSet<>(stash.keySet());
         ids.addAll(owed.keySet());

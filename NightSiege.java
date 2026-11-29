@@ -65,12 +65,15 @@ public final class NightSiege implements ModInitializer {
                                         openMenu(ctx.getSource().getPlayerOrException(), true)))
                                 .then(Commands.literal("on").requires(NightSiege::mayControl).executes(ctx -> {
                                     ServerPlayer player = ctx.getSource().getPlayerOrException();
-                                    boolean wasOn = HordeState.get(player.server).baseMode;
                                     reply(ctx.getSource(), HordeManager.Base.enable(player));
-                                    // Offer the difficulty choice as soon as the mode switches on.
-                                    if (!wasOn && HordeState.get(player.server).baseMode) openMenu(player, true);
+                                    // No base yet: offer the difficulty choice before placing one.
+                                    if (HordeState.get(player.server).baseLevel == 0) openMenu(player, true);
                                     return 1;
                                 }))
+                                .then(Commands.literal("place").requires(NightSiege::mayControl).executes(ctx ->
+                                        reply(ctx.getSource(), HordeManager.Base.place(ctx.getSource().getPlayerOrException()))))
+                                .then(Commands.literal("skills").executes(ctx ->
+                                        openSkills(ctx.getSource().getPlayerOrException())))
                                 .then(Commands.literal("off").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.disable(ctx.getSource().getServer()))))
                                 .then(Commands.literal("upgrade").requires(NightSiege::mayControl).executes(ctx ->
@@ -140,7 +143,8 @@ public final class NightSiege implements ModInitializer {
                     Component.literal("Enemy count: " + percent(l.count)),
                     Component.literal("Enemy health: " + percent(l.health)),
                     Component.literal("Melee damage: " + percent(l.melee)),
-                    Component.literal(forBase ? "Base points per wave: " + l.points() : ""))));
+                    Component.literal(forBase ? "Skill points per wave: " + l.skillPoints() : ""),
+                    Component.literal(forBase ? "Upgrade costs: x" + l.costFactor() : ""))));
             items.setItem(SLOTS[i], stack);
         }
         boolean supply = HordeState.get(player.server).supplyMode;
@@ -215,6 +219,10 @@ public final class NightSiege implements ModInitializer {
         player.closeContainer();
         if (!canChange(player)) return;
         HordeState s = HordeState.get(server);
+        if (level.isBase() && s.baseLevel > 0) {
+            player.sendSystemMessage(Component.literal("[Night Siege] Base difficulty is locked once the base is placed."));
+            return;
+        }
         if (level.isBase()) s.baseDifficulty = level;
         else s.difficulty = level;
         s.setDirty();
@@ -222,6 +230,61 @@ public final class NightSiege implements ModInitializer {
                 + level.label + (level.isBase() != s.baseMode ? (level.isBase()
                 ? ". It applies when base mode is on." : ". It applies when base mode is off.")
                 : s.hordes.isEmpty() ? "." : ", starting with the next horde.")), false);
+    }
+
+    private static final Item[] BRANCH_ICONS = {Items.SHIELD, Items.IRON_SWORD, Items.ANVIL, Items.GOLDEN_APPLE};
+
+    /** One row per branch: icon in column 0, its four skills in columns 2 to 5. */
+    private static int openSkills(ServerPlayer player) {
+        HordeState s = HordeState.get(player.server);
+        SimpleContainer items = new SimpleContainer(36);
+        for (int b = 0; b < 4; b++) {
+            items.setItem(b * 9, named(BRANCH_ICONS[b], HordeManager.Base.BRANCHES[b],
+                    "Skill points: " + s.skillPoints));
+            for (int t = 0; t < 4; t++) {
+                boolean owned = s.skills[b] > t;
+                Item icon = owned ? Items.LIME_DYE : s.skills[b] == t ? Items.YELLOW_DYE : Items.GRAY_DYE;
+                items.setItem(b * 9 + 2 + t, named(icon, HordeManager.Base.SKILL_NAMES[b][t],
+                        HordeManager.Base.SKILL_TEXT[b][t],
+                        owned ? "Learned" : "Cost: " + (t + 1) + ", needs base form " + (t + 2)));
+            }
+        }
+        player.openMenu(new SimpleMenuProvider(
+                (id, inventory, p) -> new SkillMenu(id, inventory, items), Component.literal("Skill tree")));
+        return 1;
+    }
+
+    private static ItemStack named(Item item, String name, String... lines) {
+        ItemStack stack = new ItemStack(item);
+        stack.set(DataComponents.CUSTOM_NAME, Component.literal(name));
+        stack.set(DataComponents.LORE, new ItemLore(java.util.Arrays.stream(lines)
+                .<Component>map(Component::literal).toList()));
+        stack.remove(DataComponents.ATTRIBUTE_MODIFIERS);
+        return stack;
+    }
+
+    private static final class SkillMenu extends ChestMenu {
+        SkillMenu(int id, Inventory inventory, SimpleContainer items) {
+            super(MenuType.GENERIC_9x4, id, inventory, items, 4);
+        }
+
+        @Override
+        public void clicked(int slot, int button, ClickType type, Player player) {
+            sendAllDataToRemote();
+            if (!(player instanceof ServerPlayer serverPlayer) || slot < 0 || slot >= 36) return;
+            int branch = slot / 9, tier = slot % 9 - 2;
+            if (tier < 0 || tier > 3) return;
+            serverPlayer.closeContainer();
+            if (!canChange(serverPlayer)) return;
+            serverPlayer.sendSystemMessage(Component.literal(
+                    "[Night Siege] " + HordeManager.Base.buySkill(serverPlayer.server, branch, tier)));
+            openSkills(serverPlayer);
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player player, int slot) {
+            return ItemStack.EMPTY;
+        }
     }
 
     private static int reply(CommandSourceStack source, String message) {

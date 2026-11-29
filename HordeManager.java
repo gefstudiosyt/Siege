@@ -2,6 +2,13 @@ package dev.nightsiege;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
@@ -90,6 +97,7 @@ public final class HordeManager {
 
         if (++ticks % 20 != 0) return;
         if (!busy(server)) checkSchedule(server, s, players);
+        if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
         for (Iterator<Horde> it = s.hordes.iterator(); it.hasNext(); ) {
             Horde h = it.next();
             update(server, s, h, players);
@@ -98,9 +106,7 @@ public final class HordeManager {
                 it.remove();
                 learn(s, h);
                 if (s.baseMode) {
-                    s.basePoints += h.difficulty.points();
-                    announce(members(h, players), "Base points earned: " + h.difficulty.points()
-                            + ". Type /horde base to see your upgrades.");
+                    Base.onWaveWon(server, s, h, members(h, players));
                 }
                 if (s.supplyMode) {
                     for (UUID id : h.players) s.owed.computeIfAbsent(id, k -> new ArrayList<>()).add(h.day);
@@ -553,10 +559,17 @@ public final class HordeManager {
         }
 
         private static void give(ServerPlayer p, Item item, int count) {
+            give(p, item, count, true);
+        }
+
+        /** Marked items are the ones supply mode allows. */
+        static void give(ServerPlayer p, Item item, int count, boolean marked) {
             ItemStack stack = new ItemStack(item, count);
-            CompoundTag mark = new CompoundTag();
-            mark.putBoolean(MARK, true);
-            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(mark));
+            if (marked) {
+                CompoundTag mark = new CompoundTag();
+                mark.putBoolean(MARK, true);
+                stack.set(DataComponents.CUSTOM_DATA, CustomData.of(mark));
+            }
             if (!p.getInventory().add(stack)) p.drop(stack, false);
         }
 
@@ -592,54 +605,95 @@ public final class HordeManager {
         }
     }
 
-    /** Base mode: a fortress that is upgraded with points from defeated waves. */
+    /** Base mode: a placed outpost with five forms and a four-branch skill tree. */
     public static final class Base {
         private static final int MAX_LEVEL = 5;
+        private static final String[] FORMS = {"Camp", "Outpost", "Fort", "Stronghold", "Citadel"};
         private static final Block[] WALLS = {
-                Blocks.OAK_PLANKS, Blocks.COBBLESTONE, Blocks.STONE_BRICKS, Blocks.DEEPSLATE_BRICKS, Blocks.OBSIDIAN};
+                Blocks.DIRT, Blocks.COBBLESTONE, Blocks.STONE_BRICKS, Blocks.DEEPSLATE_BRICKS, Blocks.OBSIDIAN};
+        public static final String[] BRANCHES = {"Defense", "Combat", "Industry", "Survival"};
+        public static final String[][] SKILL_NAMES = {
+                {"Reinforced", "Spike Field", "Watchtower", "Auto Defense"},
+                {"Sharpened", "Swift Fighter", "Iron Guards", "Champion"},
+                {"Salvage", "Auto Repair", "Workshop", "Foundry"},
+                {"Rations", "Recovery", "Vitality", "Golden Harvest"}};
+        public static final String[][] SKILL_TEXT = {
+                {"Resistance near your base", "Enemies at your walls take damage",
+                        "Enemies near your base glow", "Your base strikes the nearest enemy"},
+                {"Strength during hordes", "Speed during hordes",
+                        "Two iron golems guard the base", "Stronger Strength during hordes"},
+                {"Iron and arrows after a wave", "Base repairs itself after a wave",
+                        "Blocks and torches after a wave", "Diamonds after a wave"},
+                {"Bread after a wave", "Regeneration near your base",
+                        "Extra hearts near your base", "Golden apples after a wave"}};
 
         public static String info(MinecraftServer server) {
             HordeState s = HordeState.get(server);
-            String text = "Base mode " + (s.baseMode ? "ON" : "OFF") + ", base difficulty: " + s.baseDifficulty.label
-                    + ", base level " + s.baseLevel + "/" + MAX_LEVEL + ", points: " + s.basePoints;
-            if (s.baseLevel > 0 && s.baseLevel < MAX_LEVEL) text += ", next upgrade costs " + s.baseLevel;
+            String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/5)";
+            String text = "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
+                    + ", base: " + form + ", base points: " + s.basePoints + ", skill points: " + s.skillPoints;
+            if (s.baseLevel > 0 && s.baseLevel < MAX_LEVEL) text += ", next form costs " + cost(s);
             return text;
+        }
+
+        private static int cost(HordeState s) {
+            return s.baseLevel * s.baseDifficulty.costFactor();
         }
 
         /** Each method returns a message for the player. */
         public static String enable(ServerPlayer player) {
-            MinecraftServer server = player.server;
-            HordeState s = HordeState.get(server);
-            if (busy(server)) return "Wait until the current horde is over.";
-            if (s.baseMode) return "Base mode is already on.";
+            HordeState s = HordeState.get(player.server);
+            if (busy(player.server)) return "Wait until the current horde is over.";
             if (s.baseLevel == 0) {
-                ServerLevel level = server.overworld();
-                if (player.serverLevel() != level) return "Build your base in the Overworld.";
-                BlockPos origin = player.blockPosition();
-                if (origin.getY() - 1 <= level.getMinBuildHeight() || origin.getY() + 9 >= level.getMaxBuildHeight()) {
-                    return "You cannot build a base at this height.";
-                }
-                // Never overwrite chests, other containers or unbreakable blocks.
-                for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-7, -1, -7), origin.offset(7, 8, 7))) {
-                    if (level.getBlockEntity(pos) != null || level.getBlockState(pos).getDestroySpeed(level, pos) < 0) {
-                        return "Something here would be destroyed (such as a chest). Try an open area.";
-                    }
-                }
-                for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-7, 0, -7), origin.offset(7, 8, 7))) {
-                    level.setBlock(pos, Blocks.AIR.defaultBlockState(), 3);
-                }
-                for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-7, -1, -7), origin.offset(7, -1, 7))) {
-                    level.setBlock(pos, Blocks.OAK_PLANKS.defaultBlockState(), 3);
-                }
-                s.basePos = origin.asLong();
-                s.baseLevel = 1;
-                build(level, origin, 1);
-                put(level, origin.offset(-5, 0, -5), Blocks.CRAFTING_TABLE);
-                put(level, origin.offset(-4, 0, -5), Blocks.FURNACE);
+                return "Choose a difficulty, stand where you want your base, then type /horde base place";
             }
             s.baseMode = true;
             s.setDirty();
-            return "Base mode ON. Hordes are now harder than Nightmare.";
+            return "Base mode ON.";
+        }
+
+        public static String place(ServerPlayer player) {
+            MinecraftServer server = player.server;
+            HordeState s = HordeState.get(server);
+            if (busy(server)) return "Wait until the current horde is over.";
+            if (s.baseLevel > 0) return "You already have a base. Type /horde base on";
+            ServerLevel level = server.overworld();
+            if (player.serverLevel() != level) return "Place your base in the Overworld.";
+            BlockPos origin = player.blockPosition();
+            if (origin.getY() - 1 <= level.getMinBuildHeight() || origin.getY() + 9 >= level.getMaxBuildHeight()) {
+                return "You cannot place a base at this height.";
+            }
+            s.basePos = origin.asLong();
+            s.baseLevel = 1;
+            s.baseMode = true;
+            s.setDirty();
+            build(level, origin, 1, s.baseDifficulty);
+            put(level, origin.offset(0, 0, -2), Blocks.LODESTONE);
+            startingSupplies(player, s);
+            return "Base placed: " + s.baseDifficulty.label + ". The difficulty is now locked.";
+        }
+
+        private static void startingSupplies(ServerPlayer p, HordeState s) {
+            boolean marked = s.supplyMode;
+            switch (s.baseDifficulty) {
+                case BASE_EASY -> {
+                    Supply.give(p, Items.IRON_SWORD, 1, marked);
+                    Supply.give(p, Items.BOW, 1, marked);
+                    Supply.give(p, Items.ARROW, 64, marked);
+                    Supply.give(p, Items.BREAD, 32, marked);
+                    Supply.give(p, Items.COBBLESTONE, 64, marked);
+                }
+                case BASE_NORMAL -> {
+                    Supply.give(p, Items.STONE_SWORD, 1, marked);
+                    Supply.give(p, Items.BREAD, 12, marked);
+                    Supply.give(p, Items.COBBLESTONE, 32, marked);
+                }
+                case BASE_HARD -> {
+                    Supply.give(p, Items.WOODEN_SWORD, 1, marked);
+                    Supply.give(p, Items.BREAD, 6, marked);
+                }
+                default -> Supply.give(p, Items.BREAD, 2, marked);
+            }
         }
 
         public static String disable(MinecraftServer server) {
@@ -647,54 +701,160 @@ public final class HordeManager {
             if (busy(server)) return "You cannot leave base mode during a horde.";
             s.baseMode = false;
             s.setDirty();
-            return "Base mode OFF. Your base and points are kept.";
+            return "Base mode OFF. Your base, points and skills are kept.";
         }
 
         public static String upgrade(MinecraftServer server) {
             HordeState s = HordeState.get(server);
-            if (!s.baseMode) return "Turn base mode on first: /horde base on";
+            if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot upgrade during a horde.";
-            if (s.baseLevel >= MAX_LEVEL) return "Your base is already at the highest level.";
-            if (s.basePoints < s.baseLevel) return "You need " + s.baseLevel + " points. You have " + s.basePoints + ".";
+            if (s.baseLevel >= MAX_LEVEL) return "Your base is already a Citadel.";
+            if (s.basePoints < cost(s)) return "You need " + cost(s) + " base points. You have " + s.basePoints + ".";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
-            s.basePoints -= s.baseLevel;
+            s.basePoints -= cost(s);
             s.baseLevel++;
-            build(server.overworld(), origin, s.baseLevel);
             s.setDirty();
-            return "Base upgraded to level " + s.baseLevel + "!";
+            build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
+            return "Your base evolved into a " + FORMS[s.baseLevel - 1] + "!";
         }
 
         public static String repair(MinecraftServer server) {
             HordeState s = HordeState.get(server);
-            if (!s.baseMode) return "Turn base mode on first: /horde base on";
+            if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot repair during a horde.";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
-            build(server.overworld(), origin, s.baseLevel);
+            build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
             return "Base repaired.";
         }
 
-        private static void build(ServerLevel level, BlockPos origin, int tier) {
+        /** Buys the given tier (0-3) of a branch (0-3). */
+        public static String buySkill(MinecraftServer server, int branch, int tier) {
+            HordeState s = HordeState.get(server);
+            if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
+            if (busy(server)) return "You cannot learn skills during a horde.";
+            if (s.skills[branch] > tier) return "You already have that skill.";
+            if (s.skills[branch] < tier) return "Unlock the skill before it first.";
+            if (s.baseLevel < tier + 2) return "Your base must be a " + FORMS[tier + 1] + " first.";
+            int price = tier + 1;
+            if (s.skillPoints < price) return "You need " + price + " skill points. You have " + s.skillPoints + ".";
+            s.skillPoints -= price;
+            s.skills[branch]++;
+            s.setDirty();
+            return "Learned " + SKILL_NAMES[branch][tier] + "!";
+        }
+
+        static void onWaveWon(MinecraftServer server, HordeState s, Horde h, List<ServerPlayer> players) {
+            s.basePoints++;
+            s.skillPoints += h.difficulty.skillPoints();
+            s.setDirty();
+            announce(players, "+1 base point, +" + h.difficulty.skillPoints() + " skill points. Type /horde base skills");
+            if (s.baseLevel == 0) return;
+            int industry = s.skills[2], survival = s.skills[3];
+            boolean marked = s.supplyMode;
+            for (ServerPlayer p : players) {
+                if (industry >= 1) {
+                    Supply.give(p, Items.IRON_INGOT, 4, marked);
+                    Supply.give(p, Items.ARROW, 16, marked);
+                }
+                if (industry >= 3) {
+                    Supply.give(p, Items.COBBLESTONE, 64, marked);
+                    Supply.give(p, Items.TORCH, 16, marked);
+                }
+                if (industry >= 4) Supply.give(p, Items.DIAMOND, 2, marked);
+                if (survival >= 1) Supply.give(p, Items.BREAD, 8, marked);
+                if (survival >= 4) Supply.give(p, Items.GOLDEN_APPLE, 2, marked);
+            }
+            BlockPos origin = BlockPos.of(s.basePos);
+            if (industry >= 2 && server.overworld().hasChunkAt(origin)) {
+                build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
+            }
+        }
+
+        /** Runs once a second while base mode is on. */
+        static void tick(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
+            ServerLevel level = server.overworld();
+            BlockPos origin = BlockPos.of(s.basePos);
+            Vec3 center = Vec3.atBottomCenterOf(origin);
+            boolean fighting = !s.hordes.isEmpty();
+            int defense = s.skills[0], combat = s.skills[1], survival = s.skills[3];
+
+            for (ServerPlayer p : players) {
+                boolean home = p.position().distanceTo(center) <= 16;
+                if (home && defense >= 1) effect(p, MobEffects.DAMAGE_RESISTANCE, 0);
+                if (home && survival >= 2) effect(p, MobEffects.REGENERATION, 0);
+                if (home && survival >= 3) effect(p, MobEffects.HEALTH_BOOST, 1);
+                if (fighting && combat >= 1) effect(p, MobEffects.DAMAGE_BOOST, combat >= 4 ? 1 : 0);
+                if (fighting && combat >= 2) effect(p, MobEffects.MOVEMENT_SPEED, 0);
+            }
+            if (!fighting || !level.hasChunkAt(origin)) return;
+
+            List<Mob> enemies = level.getEntitiesOfClass(Mob.class, new AABB(origin).inflate(32),
+                    m -> m.isAlive() && m.getTags().contains(TAG));
+            Mob nearest = null;
+            for (Mob m : enemies) {
+                double distance = m.position().distanceTo(center);
+                if (defense >= 2 && distance <= 10) m.hurt(level.damageSources().magic(), 2f);
+                if (defense >= 3) m.addEffect(new MobEffectInstance(MobEffects.GLOWING, 60, 0, false, false));
+                if (distance <= 20 && (nearest == null || distance < nearest.position().distanceTo(center))) nearest = m;
+            }
+            if (defense >= 4 && nearest != null) nearest.hurt(level.damageSources().magic(), 6f);
+
+            if (combat >= 3 && !enemies.isEmpty()) {
+                int guards = level.getEntitiesOfClass(IronGolem.class, new AABB(origin).inflate(48),
+                        g -> g.isAlive() && g.getTags().contains("nightsiege_guard")).size();
+                if (guards < 2) {
+                    IronGolem golem = EntityType.IRON_GOLEM.create(level);
+                    if (golem != null) {
+                        golem.moveTo(origin.getX() + 2.5, origin.getY(), origin.getZ() + 0.5, 0f, 0f);
+                        golem.setPlayerCreated(true);
+                        golem.addTag("nightsiege_guard");
+                        if (level.noCollision(golem)) level.addFreshEntity(golem);
+                    }
+                }
+            }
+        }
+
+        private static void effect(ServerPlayer p, Holder<MobEffect> type, int amplifier) {
+            p.addEffect(new MobEffectInstance(type, 60, amplifier, true, false, true));
+        }
+
+        /** Never flattens terrain: it only fills open space, ground and earlier base blocks. */
+        private static void build(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty) {
             Block wall = WALLS[tier - 1];
+            if (tier == 1) {
+                // Easy 9x9 dirt, Normal 5x5 dirt, Hard and Nightmare only the marker.
+                int radius = difficulty == HordeState.Level.BASE_EASY ? 4
+                        : difficulty == HordeState.Level.BASE_NORMAL ? 2 : -1;
+                for (int x = -radius; x <= radius; x++) {
+                    for (int z = -radius; z <= radius; z++) floor(level, origin.offset(x, -1, z), Blocks.DIRT);
+                }
+                if (difficulty == HordeState.Level.BASE_EASY) {
+                    for (int x : new int[]{-4, 4}) {
+                        for (int z : new int[]{-4, 4}) put(level, origin.offset(x, 0, z), Blocks.TORCH);
+                    }
+                    put(level, origin.offset(-3, 0, -3), Blocks.CRAFTING_TABLE);
+                }
+                return;
+            }
             for (int x = -7; x <= 7; x++) {
                 for (int z = -7; z <= 7; z++) {
                     int ring = Math.max(Math.abs(x), Math.abs(z));
                     boolean doorway = x == 0 && z > 0;
-                    if (ring <= 6) {
-                        put(level, origin.offset(x, -1, z), wall);
-                        put(level, origin.offset(x, 4, z), wall);
-                    }
+                    if (ring <= 6) floor(level, origin.offset(x, -1, z), wall);
+                    // Roof from Stronghold up.
+                    if (ring <= 6 && tier >= 4) put(level, origin.offset(x, 4, z), wall);
                     if (ring == 6 || (ring == 7 && tier >= 4)) {
-                        for (int y = 0; y < 4; y++) {
+                        int height = tier == 2 ? 3 : 4;
+                        for (int y = 0; y < height; y++) {
                             if (!(doorway && y < 2)) put(level, origin.offset(x, y, z), wall);
                         }
                     }
-                    // Battlements and corner towers.
                     if (tier >= 3 && ring == 6) {
                         if ((x + z) % 2 == 0) put(level, origin.offset(x, 5, z), wall);
                         if (Math.abs(x) == 6 && Math.abs(z) == 6) {
-                            for (int y = 5; y <= 7; y++) put(level, origin.offset(x, y, z), wall);
+                            for (int y = 4; y <= 7; y++) put(level, origin.offset(x, y, z), wall);
                         }
                     }
                 }
@@ -704,6 +864,11 @@ public final class HordeManager {
                     put(level, origin.offset(x, 0, z), tier >= 5 ? Blocks.GLOWSTONE : Blocks.TORCH);
                 }
             }
+            put(level, origin.offset(-5, 0, -5), Blocks.CRAFTING_TABLE);
+            put(level, origin.offset(-4, 0, -5), Blocks.FURNACE);
+            if (tier >= 3) put(level, origin.offset(4, 0, -5), Blocks.ANVIL);
+            if (tier >= 4) put(level, origin.offset(5, 0, -5), Blocks.ENCHANTING_TABLE);
+
             BlockPos door = origin.offset(0, 0, 6);
             if (level.getBlockState(door).canBeReplaced() && level.getBlockState(door.above()).canBeReplaced()) {
                 BlockState state = Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.NORTH);
@@ -712,11 +877,22 @@ public final class HordeManager {
             }
         }
 
+        private static boolean isBaseBlock(BlockState state) {
+            return Arrays.stream(WALLS).anyMatch(block -> state.is(block));
+        }
+
+        private static void floor(ServerLevel level, BlockPos pos, Block block) {
+            BlockState old = level.getBlockState(pos);
+            if (old.canBeReplaced() || isBaseBlock(old) || old.is(BlockTags.DIRT) || old.is(BlockTags.SAND)
+                    || old.is(BlockTags.BASE_STONE_OVERWORLD)) {
+                level.setBlock(pos, block.defaultBlockState(), 3);
+            }
+        }
+
         /** Fills gaps and upgrades earlier base blocks, but leaves anything else the player placed. */
         private static void put(ServerLevel level, BlockPos pos, Block block) {
             BlockState old = level.getBlockState(pos);
-            boolean ours = Arrays.stream(WALLS).anyMatch(old::is) || old.is(Blocks.TORCH);
-            if (!old.canBeReplaced() && !ours) return;
+            if (!old.canBeReplaced() && !isBaseBlock(old) && !old.is(Blocks.TORCH)) return;
             AABB space = new AABB(pos);
             if (block != Blocks.TORCH && level.players().stream().anyMatch(p -> p.getBoundingBox().intersects(space))) return;
             level.setBlock(pos, block.defaultBlockState(), 3);
