@@ -31,6 +31,7 @@ public final class Config {
     /** Runners, Brutes, Screamers and the other special mobs. */
     public boolean specialMobs = true;
     public boolean events = true;
+    public boolean upgradeMaterials = true;
     /** Mobs from other mods, as "modid:mob" -> first day it can appear. */
     public java.util.Map<String, Integer> moddedMobs = new java.util.LinkedHashMap<>();
 

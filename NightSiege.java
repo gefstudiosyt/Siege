@@ -79,7 +79,7 @@ public final class NightSiege implements ModInitializer {
                                 .then(Commands.literal("off").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.disable(ctx.getSource().getServer()))))
                                 .then(Commands.literal("upgrade").requires(NightSiege::mayControl).executes(ctx ->
-                                        reply(ctx.getSource(), HordeManager.Base.upgrade(ctx.getSource().getServer()))))
+                                        reply(ctx.getSource(), HordeManager.Base.upgrade(ctx.getSource().getPlayerOrException()))))
                                 .then(Commands.literal("repair").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getServer())))))
                         .then(Commands.literal("event").requires(NightSiege::mayControl)

@@ -824,7 +824,10 @@ public final class HordeManager {
             String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/" + maxLevel(s) + ")";
             String text = "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
                     + ", base: " + form + ", base points: " + s.basePoints + ", skill points: " + s.skillPoints;
-            if (s.baseLevel > 0 && s.baseLevel < maxLevel(s)) text += ", next form costs " + cost(s);
+            if (s.baseLevel > 0 && s.baseLevel < maxLevel(s)) {
+                text += ", next form costs " + cost(s) + " points";
+                if (needsMaterials(s)) text += " and " + describe(s);
+            }
             return text;
         }
 
@@ -836,6 +839,57 @@ public final class HordeManager {
         private static int cost(HordeState s) {
             // The bonus forms are cheap, so all of them can be reached within the campaign.
             return s.baseLevel >= 5 ? 2 : s.baseLevel * s.baseDifficulty.costFactor();
+        }
+
+        private record Material(Item item, int count, String name) {
+        }
+
+        /** Materials for the next form, multiplied by 1 (Easy) to 4 (Nightmare). */
+        private static List<Material> materials(HordeState s) {
+            int f = s.baseDifficulty.costFactor();
+            Material cobble = new Material(Items.COBBLESTONE, 32 * f, "cobblestone");
+            return switch (s.baseLevel + 1) {
+                case 2 -> List.of(cobble);
+                case 3 -> List.of(cobble, new Material(Items.IRON_INGOT, 8 * f, "iron ingots"));
+                case 4 -> List.of(new Material(Items.IRON_INGOT, 16 * f, "iron ingots"),
+                        new Material(Items.GOLD_INGOT, 8 * f, "gold ingots"));
+                case 5 -> List.of(new Material(Items.DIAMOND, 4 * f, "diamonds"),
+                        new Material(Items.OBSIDIAN, 8 * f, "obsidian"));
+                case 6 -> List.of(new Material(Items.DIAMOND, 6 * f, "diamonds"),
+                        new Material(Items.OBSIDIAN, 16 * f, "obsidian"));
+                case 7 -> List.of(new Material(Items.DIAMOND, 8 * f, "diamonds"),
+                        new Material(Items.OBSIDIAN, 24 * f, "obsidian"));
+                default -> List.of(new Material(Items.DIAMOND, 10 * f, "diamonds"),
+                        new Material(Items.OBSIDIAN, 32 * f, "obsidian"),
+                        new Material(Items.NETHERITE_SCRAP, 2 * f, "netherite scrap"));
+            };
+        }
+
+        /** Supply mode cannot gather materials, so it only pays points. */
+        private static boolean needsMaterials(HordeState s) {
+            return Config.get().upgradeMaterials && !s.supplyMode;
+        }
+
+        private static String describe(HordeState s) {
+            return String.join(", ", materials(s).stream().map(m -> m.count() + " " + m.name()).toList());
+        }
+
+        private static int count(Inventory inventory, Item item) {
+            int total = 0;
+            for (int i = 0; i < inventory.getContainerSize(); i++) {
+                if (inventory.getItem(i).is(item)) total += inventory.getItem(i).getCount();
+            }
+            return total;
+        }
+
+        private static void take(Inventory inventory, Item item, int amount) {
+            for (int i = 0; i < inventory.getContainerSize() && amount > 0; i++) {
+                ItemStack stack = inventory.getItem(i);
+                if (!stack.is(item)) continue;
+                int used = Math.min(amount, stack.getCount());
+                stack.shrink(used);
+                amount -= used;
+            }
         }
 
         /** Each method returns a message for the player. */
@@ -902,7 +956,8 @@ public final class HordeManager {
             return "Base mode OFF. Your base, points and skills are kept.";
         }
 
-        public static String upgrade(MinecraftServer server) {
+        public static String upgrade(ServerPlayer player) {
+            MinecraftServer server = player.server;
             HordeState s = HordeState.get(server);
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot upgrade during a horde.";
@@ -910,6 +965,15 @@ public final class HordeManager {
             if (s.basePoints < cost(s)) return "You need " + cost(s) + " base points. You have " + s.basePoints + ".";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
+            if (needsMaterials(s)) {
+                // Check everything before taking anything.
+                for (Material m : materials(s)) {
+                    if (count(player.getInventory(), m.item()) < m.count()) {
+                        return "You need these in your inventory: " + describe(s);
+                    }
+                }
+                for (Material m : materials(s)) take(player.getInventory(), m.item(), m.count());
+            }
             s.basePoints -= cost(s);
             s.baseLevel++;
             s.setDirty();
