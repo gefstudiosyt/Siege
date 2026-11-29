@@ -12,11 +12,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.tags.TagKey;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.MobCategory;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.resources.ResourceLocation;
@@ -141,13 +136,6 @@ public final class HordeManager {
         Waves.Wave wave = Waves.forDay(server, Math.min(day, c.finalDay));
         if (wave == null) return;
 
-        int kills = s.meleeKills + s.rangedKills;
-        boolean enoughKills = c.adaptiveMobs && kills >= 10;
-        boolean vsRanged = enoughKills && s.rangedKills > kills * 0.6;
-        boolean vsMelee = enoughKills && s.meleeKills > kills * 0.6;
-        boolean vsHigh = c.adaptiveMobs && s.fightSeconds >= 30 && s.highSeconds > s.fightSeconds * 0.3;
-        List<EntityType<?>> modded = c.includeModdedMobs && day >= c.moddedMobFirstDay ? moddedMonsters() : List.of();
-
         for (List<ServerPlayer> group : group(overworldPlayers(server))) {
             Horde h = new Horde();
             h.day = day;
@@ -161,21 +149,6 @@ public final class HordeManager {
                 int count = (int) Math.round(e.getValue() * scale);
                 int gear = wave.equipment == 0 ? 0 : Math.max(1, Math.min(4, wave.equipment + h.difficulty.gear));
                 for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(e.getKey(), gear));
-            }
-            int size = mobs.size();
-            if (vsMelee) addExtra(mobs, "minecraft:skeleton", size / 4, wave.equipment);
-            if (vsHigh) addExtra(mobs, "minecraft:spider", size / 4, 0);
-            if (!modded.isEmpty()) {
-                for (int i = 0; i < Math.round(size * c.moddedMobShare); i++) {
-                    EntityType<?> pick = modded.get(server.overworld().getRandom().nextInt(modded.size()));
-                    mobs.add(new Horde.Pending(BuiltInRegistries.ENTITY_TYPE.getKey(pick).toString(), 0));
-                }
-            }
-            if (vsRanged) h.speed = 1.2;
-            if (c.adaptiveMobs) {
-                // Armor value includes armor from other mods. Up to +45% health.
-                double armor = group.stream().mapToInt(ServerPlayer::getArmorValue).average().orElse(0);
-                h.toughness = 1 + Math.min(armor, 30) / 20.0 * 0.3;
             }
             for (Map.Entry<String, Integer> e : c.moddedMobs.entrySet()) {
                 ResourceLocation modded = ResourceLocation.tryParse(e.getKey());
@@ -199,12 +172,7 @@ public final class HordeManager {
             h.total = h.queue.size();
             s.hordes.add(h);
             announce(group, "The day " + day + " horde is here: " + h.total + " enemies!");
-            if (vsRanged) announce(group, "The horde learned from your arrows: it moves faster.");
-            if (vsMelee) announce(group, "The horde learned from your blade: more archers join.");
-            if (vsHigh) announce(group, "The horde saw you take high ground: more climbers join.");
-            if (h.toughness >= 1.15) announce(group, "Your armor has not gone unnoticed: enemies are tougher.");
         }
-        if (!s.hordes.isEmpty()) s.meleeKills = s.rangedKills = s.fightSeconds = s.highSeconds = 0;
     }
 
     public static void stop(MinecraftServer server) {
@@ -268,20 +236,6 @@ public final class HordeManager {
             }
         }
 
-        for (ServerPlayer p : group) {
-            int near = 0, below = 0;
-            for (UUID id : h.alive.keySet()) {
-                Entity e = level.getEntity(id);
-                if (e == null || e.distanceTo(p) > 40) continue;
-                near++;
-                if (p.getY() - e.getY() >= 5) below++;
-            }
-            if (near >= 3) {
-                s.fightSeconds++;
-                if (below * 2 > near) s.highSeconds++;
-            }
-        }
-
         int budget = Math.min(SPAWNS_PER_SECOND, h.queue.size());
         for (int i = 0; i < budget && h.alive.size() < c.maxActiveMobs && !h.queue.isEmpty(); i++) {
             Horde.Pending next = h.queue.poll();
@@ -303,12 +257,6 @@ public final class HordeManager {
         if (!(entity instanceof Mob mob)) {
             NightSiege.LOGGER.warn("Skipping unknown or non-mob entity {}", pending.type());
             if (entity != null) entity.discard();
-            return true;
-        }
-
-        boolean isModded = !id.getNamespace().equals("minecraft");
-        if (isModded && mob.getMaxHealth() > Config.get().moddedMobMaxHealth) {
-            mob.discard();
             return true;
         }
 
@@ -335,8 +283,7 @@ public final class HordeManager {
         AttributeInstance follow = mob.getAttribute(Attributes.FOLLOW_RANGE);
         if (follow != null && follow.getBaseValue() < 80) follow.setBaseValue(80);
         if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
-        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health * h.toughness);
-        scaleAttribute(mob.getAttribute(Attributes.MOVEMENT_SPEED), h.speed);
+        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health);
         scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee);
         mob.setHealth(mob.getMaxHealth());
         // Must come after the health change: it starts the wither at partial health.
@@ -350,33 +297,6 @@ public final class HordeManager {
         }
         aggro(mob, target);
         return true;
-    }
-
-    private static void addExtra(List<Horde.Pending> mobs, String type, int count, int gear) {
-        for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(type, gear));
-    }
-
-    /** Hostile mobs added by other mods, minus bosses and blacklisted ones. */
-    private static List<EntityType<?>> moddedMonsters() {
-        TagKey<EntityType<?>> bosses = TagKey.create(Registries.ENTITY_TYPE,
-                ResourceLocation.fromNamespaceAndPath("c", "bosses"));
-        List<String> blacklist = Config.get().moddedMobBlacklist;
-        List<EntityType<?>> found = new ArrayList<>();
-        for (EntityType<?> type : BuiltInRegistries.ENTITY_TYPE) {
-            ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(type);
-            if (id.getNamespace().equals("minecraft") || type.getCategory() != MobCategory.MONSTER) continue;
-            if (type.is(bosses) || blacklist.contains(id.toString()) || blacklist.contains(id.getNamespace())) continue;
-            found.add(type);
-        }
-        return found;
-    }
-
-    public static void onDeath(LivingEntity entity, DamageSource source) {
-        if (!entity.getTags().contains(TAG) || !(source.getEntity() instanceof ServerPlayer player)) return;
-        HordeState s = HordeState.get(player.server);
-        if (source.getDirectEntity() == player) s.meleeKills++;
-        else s.rangedKills++;
-        s.setDirty();
     }
 
     /** Rough pillar or wall-top check: compares the player with the ground a few blocks away. */

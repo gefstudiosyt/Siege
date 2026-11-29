@@ -26,8 +26,6 @@ public final class Horde {
 
     public int day;
     public int total;
-    /** Adaptation multipliers for this wave. */
-    public double speed = 1.0, toughness = 1.0;
     /** Fixed when the wave starts. */
     public HordeState.Level difficulty = HordeState.Level.NORMAL;
     /** How the players fought this wave, used to shape the next one. */
@@ -49,8 +47,6 @@ public final class Horde {
         tag.putInt("day", day);
         tag.putInt("total", total);
         tag.putIntArray("tactics", new int[]{seconds, highSeconds, coveredSeconds, rangedKills, meleeKills});
-        tag.putDouble("speed", speed);
-        tag.putDouble("toughness", toughness);
         tag.putString("difficulty", difficulty.name());
         ListTag p = new ListTag();
         for (UUID id : players) {
@@ -84,8 +80,6 @@ public final class Horde {
             h.rangedKills = t[3];
             h.meleeKills = t[4];
         }
-        if (tag.contains("speed")) h.speed = tag.getDouble("speed");
-        if (tag.contains("toughness")) h.toughness = tag.getDouble("toughness");
         h.difficulty = HordeState.Level.byName(tag.getString("difficulty"));
         ListTag p = tag.getList("players", Tag.TAG_COMPOUND);
         for (int i = 0; i < p.size(); i++) h.players.add(p.getCompound(i).getUUID("id"));

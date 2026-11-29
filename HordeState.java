@@ -52,8 +52,6 @@ public final class HordeState extends SavedData {
     public final Map<UUID, List<ItemStack>> stash = new HashMap<>();
     /** Wave days whose rewards a player has not received yet. */
     public final Map<UUID, List<Integer>> owed = new HashMap<>();
-    /** How players fought since the last wave started. */
-    public int meleeKills, rangedKills, fightSeconds, highSeconds;
     public final List<Horde> hordes = new ArrayList<>();
 
     private static final SavedData.Factory<HordeState> FACTORY = new SavedData.Factory<>(
@@ -71,10 +69,6 @@ public final class HordeState extends SavedData {
         s.warningTicks = tag.getInt("warningTicks");
         s.warningDay = tag.getInt("warningDay");
         s.completed = tag.getBoolean("completed");
-        s.meleeKills = tag.getInt("meleeKills");
-        s.rangedKills = tag.getInt("rangedKills");
-        s.fightSeconds = tag.getInt("fightSeconds");
-        s.highSeconds = tag.getInt("highSeconds");
         ListTag list = tag.getList("hordes", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) s.hordes.add(Horde.load(list.getCompound(i)));
         s.supplyMode = tag.getBoolean("supplyMode");
@@ -107,10 +101,6 @@ public final class HordeState extends SavedData {
         tag.putInt("warningTicks", warningTicks);
         tag.putInt("warningDay", warningDay);
         tag.putBoolean("completed", completed);
-        tag.putInt("meleeKills", meleeKills);
-        tag.putInt("rangedKills", rangedKills);
-        tag.putInt("fightSeconds", fightSeconds);
-        tag.putInt("highSeconds", highSeconds);
         ListTag list = new ListTag();
         for (Horde h : hordes) list.add(h.save());
         tag.put("hordes", list);

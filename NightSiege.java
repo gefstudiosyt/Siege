@@ -6,7 +6,6 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
-import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
@@ -41,8 +40,6 @@ public final class NightSiege implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(HordeManager::tick);
         ServerEntityEvents.ENTITY_LOAD.register(HordeManager::onLoad);
         ServerEntityEvents.ENTITY_UNLOAD.register(HordeManager::onUnload);
-        ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
-
         ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             if (!alive) HordeManager.Supply.onRespawn(newPlayer);
