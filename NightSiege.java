@@ -60,7 +60,7 @@ public final class NightSiege implements ModInitializer {
                 Commands.literal("horde")
                         .then(Commands.literal("menu").executes(ctx -> openMenu(ctx.getSource().getPlayerOrException())))
                         .then(Commands.literal("status").executes(ctx -> status(ctx.getSource())))
-                        .then(Commands.literal("start").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("start").requires(NightSiege::mayControl)
                                 .then(Commands.argument("day", IntegerArgumentType.integer(1))
                                         .executes(ctx -> {
                                             MinecraftServer server = ctx.getSource().getServer();
@@ -68,13 +68,13 @@ public final class NightSiege implements ModInitializer {
                                             HordeManager.start(server, IntegerArgumentType.getInteger(ctx, "day"));
                                             return 1;
                                         })))
-                        .then(Commands.literal("stop").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("stop").requires(NightSiege::mayControl)
                                 .executes(ctx -> {
                                     HordeManager.stop(ctx.getSource().getServer());
                                     ctx.getSource().sendSuccess(() -> Component.literal("Horde cancelled"), true);
                                     return 1;
                                 }))
-                        .then(Commands.literal("setday").requires(src -> src.hasPermission(2))
+                        .then(Commands.literal("setday").requires(NightSiege::mayControl)
                                 .then(Commands.argument("day", IntegerArgumentType.integer(1))
                                         .executes(ctx -> {
                                             MinecraftServer server = ctx.getSource().getServer();
@@ -92,6 +92,13 @@ public final class NightSiege implements ModInitializer {
                                             s.setDirty();
                                             return status(ctx.getSource());
                                         })))));
+    }
+
+    /** Operators and the console, or the owner of a singleplayer world even without cheats. */
+    private static boolean mayControl(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        return source.hasPermission(2)
+                || player != null && source.getServer().isSingleplayerOwner(player.getGameProfile());
     }
 
     private static final Item[] ICONS = {Items.LIME_WOOL, Items.YELLOW_WOOL, Items.RED_WOOL, Items.WITHER_SKELETON_SKULL};
