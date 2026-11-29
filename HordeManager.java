@@ -3,6 +3,9 @@ package dev.nightsiege;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.world.effect.MobEffectInstance;
@@ -176,6 +179,8 @@ public final class HordeManager {
                 for (int i = 0; i < count; i++) mobs.add(new Horde.Pending(e.getKey(), 0));
             }
             if (c.adaptiveHordes) adapt(s, mobs, day, wave.equipment, group);
+
+            if (c.specialMobs) addSpecials(s, h, mobs, day, scale, group.size());
             Collections.shuffle(mobs);
 
             // Bosses go first so the active-mob cap never holds them back.
@@ -185,6 +190,10 @@ public final class HordeManager {
                 wave.bosses.forEach((type, count) -> {
                     for (int i = 0; i < count; i++) h.queue.add(new Horde.Pending(type, 0));
                 });
+            }
+            if (c.specialMobs) {
+                if (day >= 50 && day % 10 == 0) h.queue.add(new Horde.Pending(Variant.WARDEN_MUTANT.id(), 0));
+                if (day == 70 || day == 90 || day == c.finalDay) h.queue.add(new Horde.Pending(Variant.SIEGE_TITAN.id(), 0));
             }
             h.queue.addAll(mobs);
             h.total = h.queue.size();
@@ -247,6 +256,7 @@ public final class HordeManager {
                     if (pos != null) mob.teleportTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5);
                 }
                 aggro(mob, target);
+                ability(level, s, h, mob, target, group);
             } else if (h.missing.merge(id, 1, Integer::sum) > MISSING_LIMIT_SECONDS) {
                 // Stuck in an unloaded chunk or another dimension: spawn a replacement.
                 h.queue.addFirst(h.alive.remove(id));
@@ -264,7 +274,8 @@ public final class HordeManager {
 
     /** Returns false if it should be retried later. */
     private static boolean spawn(ServerLevel level, Horde h, Horde.Pending pending, ServerPlayer target) {
-        ResourceLocation id = ResourceLocation.tryParse(pending.type());
+        Variant variant = Variant.byId(pending.type());
+        ResourceLocation id = ResourceLocation.tryParse(variant == null ? pending.type() : variant.base);
         Optional<EntityType<?>> type = id == null ? Optional.empty() : BuiltInRegistries.ENTITY_TYPE.getOptional(id);
         Entity entity = null;
         try {
@@ -276,6 +287,13 @@ public final class HordeManager {
             NightSiege.LOGGER.warn("Skipping unknown or non-mob entity {}", pending.type());
             if (entity != null) entity.discard();
             return true;
+        }
+
+        // Size must be set before looking for a spot, so large mobs do not spawn inside blocks.
+        if (variant != null) {
+            AttributeInstance size = mob.getAttribute(Attributes.SCALE);
+            if (size != null) size.setBaseValue(variant.size);
+            mob.refreshDimensions();
         }
 
         BlockPos pos;
@@ -301,6 +319,7 @@ public final class HordeManager {
         AttributeInstance follow = mob.getAttribute(Attributes.FOLLOW_RANGE);
         if (follow != null && follow.getBaseValue() < 80) follow.setBaseValue(80);
         if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
+        if (variant != null) variant.apply(mob);
         scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health);
         scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee);
         mob.setHealth(mob.getMaxHealth());
@@ -364,6 +383,156 @@ public final class HordeManager {
             notes.add(type.substring(type.indexOf(':') + 1) + "s");
         }
         if (!notes.isEmpty()) announce(group, "The horde has adapted: extra " + String.join(", ", notes));
+    }
+
+    /** Special mobs are vanilla mobs with changed stats and abilities. */
+    private enum Variant {
+        //            name              vanilla base            health speed damage size
+        RUNNER("Runner", "minecraft:zombie", 0.7, 1.45, 1.0, 0.9),
+        CRAWLER("Crawler", "minecraft:cave_spider", 1.5, 1.15, 1.0, 1.0),
+        BRUTE("Brute", "minecraft:zombie", 3.0, 0.85, 1.5, 1.3),
+        SCREAMER("Screamer", "minecraft:husk", 1.5, 1.0, 1.0, 1.1),
+        STALKER("Stalker", "minecraft:zombie", 1.2, 1.25, 1.3, 1.0),
+        DEMOLISHER("Demolisher", "minecraft:zombie", 2.0, 1.0, 1.0, 1.15),
+        WARDEN_MUTANT("Warden Mutant", "minecraft:ravager", 2.0, 1.1, 1.2, 1.25),
+        SIEGE_TITAN("Siege Titan", "minecraft:zombie", 15.0, 0.95, 2.0, 3.0);
+
+        final String label, base;
+        final double health, speed, damage, size;
+
+        Variant(String label, String base, double health, double speed, double damage, double size) {
+            this.label = label;
+            this.base = base;
+            this.health = health;
+            this.speed = speed;
+            this.damage = damage;
+            this.size = size;
+        }
+
+        String id() {
+            return "nightsiege:" + name().toLowerCase(Locale.ROOT);
+        }
+
+        String tag() {
+            return "nightsiege_" + name().toLowerCase(Locale.ROOT);
+        }
+
+        static Variant byId(String id) {
+            for (Variant v : values()) if (v.id().equals(id)) return v;
+            return null;
+        }
+
+        static Variant of(Mob mob) {
+            for (Variant v : values()) if (mob.getTags().contains(v.tag())) return v;
+            return null;
+        }
+
+        void apply(Mob mob) {
+            mob.addTag(tag());
+            mob.setCustomName(Component.literal(label));
+            mob.setCustomNameVisible(this == WARDEN_MUTANT || this == SIEGE_TITAN);
+            if (mob instanceof Zombie zombie) zombie.setBaby(false);
+            scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), health);
+            scaleAttribute(mob.getAttribute(Attributes.MOVEMENT_SPEED), speed);
+            scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), damage);
+            AttributeInstance scale = mob.getAttribute(Attributes.SCALE);
+            if (scale != null) scale.setBaseValue(size);
+            if (this == SIEGE_TITAN) {
+                AttributeInstance knockback = mob.getAttribute(Attributes.KNOCKBACK_RESISTANCE);
+                if (knockback != null) knockback.setBaseValue(1.0);
+            }
+            if (this == DEMOLISHER) {
+                mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+                mob.setDropChance(EquipmentSlot.MAINHAND, 0f);
+            }
+        }
+    }
+
+    private static void addSpecials(HordeState s, Horde h, List<Horde.Pending> mobs, int day, double scale, int players) {
+        addSpecial(mobs, Variant.RUNNER, day, 4, Math.min(10, 2 + day / 10), scale);
+        addSpecial(mobs, Variant.CRAWLER, day, 14, 1 + (day - 14) / 12, scale);
+        addSpecial(mobs, Variant.BRUTE, day, 16, 1 + (day - 16) / 20, scale);
+        addSpecial(mobs, Variant.SCREAMER, day, 30, day >= 70 ? 2 : 1, 1);
+        addSpecial(mobs, Variant.STALKER, day, 36, 1 + (day - 36) / 24, scale);
+        addSpecial(mobs, Variant.DEMOLISHER, day, 42, 1 + (day - 42) / 20, scale);
+        // Reactions: lone players attract hunters, strong bases attract wreckers.
+        if (players == 1) addSpecial(mobs, Variant.STALKER, day, 36, 1, 1);
+        if (s.baseMode && (s.baseLevel >= 3 || s.skills[0] >= 2)) {
+            addSpecial(mobs, Variant.DEMOLISHER, day, 20, Math.max(1, s.baseLevel - 1), 1);
+        }
+    }
+
+    private static void addSpecial(List<Horde.Pending> mobs, Variant v, int day, int firstDay, int count, double scale) {
+        if (day < firstDay) return;
+        int total = (int) Math.max(1, Math.round(count * scale));
+        for (int i = 0; i < total; i++) mobs.add(new Horde.Pending(v.id(), 0));
+    }
+
+    /** Called once a second for each living horde mob. */
+    private static void ability(ServerLevel level, HordeState s, Horde h, Mob mob, ServerPlayer target,
+                                List<ServerPlayer> group) {
+        Variant v = Variant.of(mob);
+        if (v == null) return;
+        switch (v) {
+            case BRUTE -> {
+                if (h.seconds % 3 == 0) breakWalls(level, mob, target, 2.5f, 2);
+            }
+            case DEMOLISHER -> {
+                if (s.baseMode && s.baseLevel > 0) {
+                    BlockPos home = BlockPos.of(s.basePos);
+                    if (!mob.blockPosition().closerThan(home, 8)) {
+                        mob.getNavigation().moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.0);
+                    }
+                }
+                breakWalls(level, mob, target, 4f, 2);
+            }
+            case SIEGE_TITAN -> breakWalls(level, mob, target, 4f, 5);
+            case SCREAMER -> {
+                // At most three calls for help per Screamer.
+                long calls = mob.getTags().stream().filter(t -> t.startsWith("nightsiege_call")).count();
+                if (h.seconds % 15 == 0 && calls < 3 && mob.distanceTo(target) < 40) {
+                    mob.addTag("nightsiege_call" + calls);
+                    level.playSound(null, mob.blockPosition(), SoundEvents.GHAST_SCREAM, SoundSource.HOSTILE, 3f, 1.4f);
+                    for (int i = 0; i < 2; i++) h.queue.addFirst(new Horde.Pending(Variant.RUNNER.id(), 0));
+                    h.total += 2;
+                }
+            }
+            case STALKER -> {
+                // Prefer whoever is farthest from their teammates.
+                ServerPlayer lonely = Collections.max(group, Comparator.comparingDouble(p -> group.stream()
+                        .filter(o -> o != p).mapToDouble(o -> o.distanceToSqr(p)).min().orElse(0)));
+                if (!lonely.isCreative()) mob.setTarget(lonely);
+                if (mob.distanceTo(lonely) > 8) {
+                    mob.addEffect(new MobEffectInstance(MobEffects.INVISIBILITY, 30, 0, false, false));
+                }
+            }
+            case WARDEN_MUTANT -> {
+                if (h.seconds % 12 == 0) {
+                    level.playSound(null, mob.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.HOSTILE, 3f, 1f);
+                    for (ServerPlayer p : group) {
+                        if (p.distanceTo(mob) <= 16) p.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 100));
+                    }
+                }
+            }
+            default -> {
+            }
+        }
+    }
+
+    /** Breaks blocks in the way. Chests and other containers are always spared. */
+    private static void breakWalls(ServerLevel level, Mob mob, ServerPlayer target, float maxHardness, int height) {
+        if (!level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)) return;
+        if (!mob.horizontalCollision && !(mob.getNavigation().isDone() && mob.distanceTo(target) > 3)) return;
+        Direction facing = Direction.getNearest(target.getX() - mob.getX(), 0, target.getZ() - mob.getZ());
+        int reach = mob.getBbWidth() > 1f ? 2 : 1;
+        for (int y = 0; y < height; y++) {
+            BlockPos pos = mob.blockPosition().relative(facing, reach).above(y);
+            BlockState state = level.getBlockState(pos);
+            float hardness = state.getDestroySpeed(level, pos);
+            if (!state.isAir() && !state.hasBlockEntity() && hardness >= 0 && hardness <= maxHardness) {
+                level.destroyBlock(pos, true, mob);
+            }
+        }
     }
 
     private static void scaleAttribute(AttributeInstance attribute, double factor) {

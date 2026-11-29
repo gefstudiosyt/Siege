@@ -28,6 +28,8 @@ public final class Config {
     public int finalWithers = 4;
     public boolean endlessMode = false;
     public boolean adaptiveHordes = true;
+    /** Runners, Brutes, Screamers and the other special mobs. */
+    public boolean specialMobs = true;
     /** Mobs from other mods, as "modid:mob" -> first day it can appear. */
     public java.util.Map<String, Integer> moddedMobs = new java.util.LinkedHashMap<>();
 
