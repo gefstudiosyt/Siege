@@ -31,6 +31,9 @@ public final class Config {
     /** Runners, Brutes, Screamers and the other special mobs. */
     public boolean specialMobs = true;
     public boolean events = true;
+    /** Each horde arrives in several waves with flags, instead of one stream. */
+    public boolean stagedWaves = true;
+    public int maxSecondsBetweenWaves = 45;
     public boolean upgradeMaterials = true;
     /** Mobs from other mods, as "modid:mob" -> first day it can appear. */
     public java.util.Map<String, Integer> moddedMobs = new java.util.LinkedHashMap<>();

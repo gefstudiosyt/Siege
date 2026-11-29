@@ -26,6 +26,10 @@ public final class Horde {
 
     public int day;
     public int total;
+    /** Current wave and wave count; stages is 0 when waves are turned off. */
+    public int stage, stages;
+    /** Mobs still to be released in this wave, its size, and its age. */
+    public int stageLeft, stageSize, stageSeconds;
     /** Fixed when the wave starts. */
     public HordeState.Level difficulty = HordeState.Level.NORMAL;
     /** How the players fought this wave, used to shape the next one. */
@@ -46,6 +50,7 @@ public final class Horde {
         CompoundTag tag = new CompoundTag();
         tag.putInt("day", day);
         tag.putInt("total", total);
+        tag.putIntArray("waveState", new int[]{stage, stages, stageLeft, stageSize, stageSeconds});
         tag.putIntArray("tactics", new int[]{seconds, highSeconds, coveredSeconds, rangedKills, meleeKills});
         tag.putString("difficulty", difficulty.name());
         ListTag p = new ListTag();
@@ -72,6 +77,14 @@ public final class Horde {
         Horde h = new Horde();
         h.day = tag.getInt("day");
         h.total = tag.getInt("total");
+        int[] w = tag.getIntArray("waveState");
+        if (w.length == 5) {
+            h.stage = w[0];
+            h.stages = w[1];
+            h.stageLeft = w[2];
+            h.stageSize = w[3];
+            h.stageSeconds = w[4];
+        }
         int[] t = tag.getIntArray("tactics");
         if (t.length == 5) {
             h.seconds = t[0];

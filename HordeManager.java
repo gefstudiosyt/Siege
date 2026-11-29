@@ -203,6 +203,13 @@ public final class HordeManager {
                 if (day == 70 || day == 90 || day == c.finalDay) h.queue.add(new Horde.Pending(Variant.SIEGE_TITAN.id(), 0));
             }
             h.queue.addAll(mobs);
+            if (c.stagedWaves) {
+                // More waves as the days go on. Bosses wait at the back for the final one.
+                h.stages = Math.min(8, 3 + day / 20);
+                List<Horde.Pending> bosses = h.queue.stream().filter(HordeManager::isBoss).toList();
+                h.queue.removeIf(HordeManager::isBoss);
+                h.queue.addAll(bosses);
+            }
             h.total = h.queue.size();
             s.hordes.add(h);
             announce(group, "The day " + day + " horde is here: " + h.total + " enemies!");
@@ -246,6 +253,17 @@ public final class HordeManager {
             group.forEach(h.bar::addPlayer);
             h.bar.setName(Component.literal("Day " + h.day + " Horde: " + h.remaining() + " enemies left"));
             h.bar.setProgress(h.total == 0 ? 0f : Math.min(1f, h.remaining() / (float) h.total));
+            if (h.stages > 0) {
+                // The bar fills as you progress; the squares show waves, with flags on the huge ones.
+                StringBuilder track = new StringBuilder();
+                for (int i = 1; i <= h.stages; i++) {
+                    track.append(isFlag(h, i) ? "\u2691" : i <= h.stage ? "\u25A0" : "\u25A1");
+                }
+                h.bar.setName(Component.literal("Day " + h.day + "  Wave " + h.stage + "/" + h.stages
+                        + "  " + track + "  " + h.remaining() + " left"));
+                h.bar.setProgress(h.total == 0 ? 0f
+                        : Math.max(0f, Math.min(1f, 1f - h.remaining() / (float) h.total)));
+            }
         }
 
         RandomSource random = level.getRandom();
@@ -272,15 +290,23 @@ public final class HordeManager {
             } else if (h.missing.merge(id, 1, Integer::sum) > MISSING_LIMIT_SECONDS) {
                 // Stuck in an unloaded chunk or another dimension: spawn a replacement.
                 h.queue.addFirst(h.alive.remove(id));
+                h.stageLeft++;
                 h.missing.remove(id);
             }
         }
 
+        if (h.stages > 0) advanceWave(h, group);
         int budget = Math.min(SPAWNS_PER_SECOND, h.queue.size());
         for (int i = 0; i < budget && h.alive.size() < c.maxActiveMobs && !h.queue.isEmpty(); i++) {
+            if (h.stages > 0 && h.stageLeft <= 0) break;
             Horde.Pending next = h.queue.poll();
+            if (h.stages > 0 && h.stage < h.stages && isBoss(next)) {
+                h.queue.addLast(next);
+                continue;
+            }
             ServerPlayer target = group.get(random.nextInt(group.size()));
             if (!spawn(level, h, next, target)) h.queue.addLast(next);
+            else h.stageLeft--;
         }
     }
 
@@ -513,6 +539,7 @@ public final class HordeManager {
                     level.playSound(null, mob.blockPosition(), SoundEvents.GHAST_SCREAM, SoundSource.HOSTILE, 3f, 1.4f);
                     for (int i = 0; i < 2; i++) h.queue.addFirst(new Horde.Pending(Variant.RUNNER.id(), 0));
                     h.total += 2;
+                    h.stageLeft += 2;
                 }
             }
             case STALKER -> {
@@ -549,6 +576,56 @@ public final class HordeManager {
             float hardness = state.getDestroySpeed(level, pos);
             if (!state.isAir() && !state.hasBlockEntity() && hardness >= 0 && hardness <= maxHardness) {
                 level.destroyBlock(pos, true, mob);
+            }
+        }
+    }
+
+    /** The halfway wave and the last wave are the huge ones. */
+    private static boolean isFlag(Horde h, int stage) {
+        return stage == h.stages || stage == (h.stages + 1) / 2;
+    }
+
+    private static boolean isBoss(Horde.Pending p) {
+        return p.type().equals("minecraft:wither") || p.type().equals(Variant.WARDEN_MUTANT.id())
+                || p.type().equals(Variant.SIEGE_TITAN.id());
+    }
+
+    /** Starts the next wave once this one is mostly beaten, or after a time limit. */
+    private static void advanceWave(Horde h, List<ServerPlayer> group) {
+        h.stageSeconds++;
+        if (h.stage > 0) {
+            if (h.stage >= h.stages) {
+                // Anything left over belongs to the final wave.
+                h.stageLeft = h.queue.size();
+                return;
+            }
+            boolean beaten = h.alive.size() <= h.stageSize / 4 && h.stageSeconds >= 8;
+            boolean overdue = h.stageSeconds >= Math.max(10, Config.get().maxSecondsBetweenWaves);
+            // If only held-back bosses remain queued, this wave has nothing more to release.
+            boolean releasing = h.stageLeft > 0 && !h.queue.stream().allMatch(HordeManager::isBoss);
+            if (releasing || !(beaten || overdue)) return;
+        }
+        h.stage++;
+        h.stageSeconds = 0;
+
+        // Share the remaining mobs between the remaining waves; huge waves count double.
+        int weights = 0;
+        for (int i = h.stage; i <= h.stages; i++) weights += isFlag(h, i) ? 2 : 1;
+        int weight = isFlag(h, h.stage) ? 2 : 1;
+        h.stageSize = h.stage >= h.stages ? h.queue.size()
+                : (int) Math.ceil(h.queue.size() * weight / (double) weights);
+        h.stageLeft = h.stageSize;
+
+        if (h.stage == h.stages) {
+            List<Horde.Pending> bosses = h.queue.stream().filter(HordeManager::isBoss).toList();
+            h.queue.removeIf(HordeManager::isBoss);
+            for (int i = bosses.size() - 1; i >= 0; i--) h.queue.addFirst(bosses.get(i));
+        }
+        if (isFlag(h, h.stage)) {
+            String text = h.stage == h.stages ? "FINAL WAVE!" : "A huge wave is approaching!";
+            for (ServerPlayer p : group) {
+                p.connection.send(new ClientboundSetTitleTextPacket(Component.literal(text)));
+                p.playNotifySound(SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 64f, 1f);
             }
         }
     }
@@ -620,7 +697,10 @@ public final class HordeManager {
             Horde.Pending p = h.alive.remove(entity.getUUID());
             if (p != null) {
                 // Peaceful difficulty removes monsters; that does not count as a kill.
-                if (level.getDifficulty() == Difficulty.PEACEFUL) h.queue.add(p);
+                if (level.getDifficulty() == Difficulty.PEACEFUL) {
+                    h.queue.add(p);
+                    h.stageLeft++;
+                }
                 h.missing.remove(entity.getUUID());
                 s.setDirty();
             }
@@ -833,10 +913,13 @@ public final class HordeManager {
 
         /** Easy 5 forms, Normal 6, Hard 7, Nightmare 8. */
         private static int maxLevel(HordeState s) {
+            if (s.baseDifficulty == HordeState.Level.BASE_MARATHON) return 8;
             return 4 + s.baseDifficulty.costFactor();
         }
 
         private static int cost(HordeState s) {
+            // Marathon: every evolution takes 6 waves (12 days with the default schedule).
+            if (s.baseDifficulty == HordeState.Level.BASE_MARATHON) return 6;
             // The bonus forms are cheap, so all of them can be reached within the campaign.
             return s.baseLevel >= 5 ? 2 : s.baseLevel * s.baseDifficulty.costFactor();
         }
@@ -940,7 +1023,7 @@ public final class HordeManager {
                     Supply.give(p, Items.BREAD, 12, marked);
                     Supply.give(p, Items.COBBLESTONE, 32, marked);
                 }
-                case BASE_HARD -> {
+                case BASE_HARD, BASE_MARATHON -> {
                     Supply.give(p, Items.WOODEN_SWORD, 1, marked);
                     Supply.give(p, Items.BREAD, 6, marked);
                 }
@@ -1192,7 +1275,7 @@ public final class HordeManager {
         /** Harder difficulties see events more often. */
         private static boolean happens(MinecraftServer server, HordeState s) {
             HordeState.Level d = s.baseMode ? s.baseDifficulty : s.difficulty;
-            int tier = d.isBase() ? d.ordinal() - HordeState.Level.BASE_EASY.ordinal() : d.ordinal();
+            int tier = d.isBase() ? d.costFactor() - 1 : d.ordinal();
             return server.overworld().getRandom().nextDouble() < 0.25 + 0.17 * tier;
         }
 

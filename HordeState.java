@@ -23,7 +23,9 @@ public final class HordeState extends SavedData {
         BASE_EASY("Base Easy", 2.25, 2.0, 1.8, 2),
         BASE_NORMAL("Base Normal", 2.75, 2.5, 2.25, 3),
         BASE_HARD("Base Hard", 3.5, 3.0, 2.75, 3),
-        BASE_NIGHTMARE("Base Nightmare", 4.5, 4.0, 3.5, 4);
+        BASE_NIGHTMARE("Base Nightmare", 4.5, 4.0, 3.5, 4),
+        /** A long game: all eight forms, spread evenly over the campaign. */
+        BASE_MARATHON("Base Marathon", 3.5, 3.0, 2.75, 3);
 
         public final String label;
         public final double count, health, melee;
@@ -45,13 +47,14 @@ public final class HordeState extends SavedData {
         public int skillPoints() {
             return switch (this) {
                 case BASE_EASY -> 3;
-                case BASE_NORMAL, BASE_HARD -> 2;
+                case BASE_NORMAL, BASE_HARD, BASE_MARATHON -> 2;
                 default -> 1;
             };
         }
 
         /** Multiplies the cost of evolving the base: 1 to 4. */
         public int costFactor() {
+            if (this == BASE_MARATHON) return 3;
             return isBase() ? ordinal() - BASE_EASY.ordinal() + 1 : 1;
         }
 

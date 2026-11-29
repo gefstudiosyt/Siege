@@ -132,8 +132,14 @@ public final class NightSiege implements ModInitializer {
                 || player != null && source.getServer().isSingleplayerOwner(player.getGameProfile());
     }
 
-    private static final Item[] ICONS = {Items.LIME_WOOL, Items.YELLOW_WOOL, Items.RED_WOOL, Items.WITHER_SKELETON_SKULL};
+    private static final Item[] ICONS = {Items.LIME_WOOL, Items.YELLOW_WOOL, Items.RED_WOOL, Items.WITHER_SKELETON_SKULL, Items.CLOCK};
     private static final int[] SLOTS = {1, 3, 5, 7};
+    /** Base mode has a fifth choice; slot 4 stays free for the supply toggle. */
+    private static final int[] BASE_SLOTS = {1, 2, 3, 5, 6};
+
+    private static int[] slotsFor(HordeState.Level first) {
+        return first.isBase() ? BASE_SLOTS : SLOTS;
+    }
     private static final int SUPPLY_SLOT = 4;
 
     /** A chest-style menu, so it needs no custom screen code. */
@@ -143,7 +149,8 @@ public final class NightSiege implements ModInitializer {
         HordeState.Level first = forBase ? HordeState.Level.BASE_EASY : HordeState.Level.EASY;
         SimpleContainer items = new SimpleContainer(9);
         HordeState.Level[] levels = HordeState.Level.values();
-        for (int i = 0; i < SLOTS.length; i++) {
+        int[] slots = slotsFor(first);
+        for (int i = 0; i < slots.length; i++) {
             HordeState.Level l = levels[first.ordinal() + i];
             ItemStack stack = new ItemStack(ICONS[i]);
             stack.set(DataComponents.CUSTOM_NAME, Component.literal(l.label + (l == current ? " (selected)" : "")));
@@ -153,7 +160,7 @@ public final class NightSiege implements ModInitializer {
                     Component.literal("Melee damage: " + percent(l.melee)),
                     Component.literal(forBase ? "Skill points per wave: " + l.skillPoints() : ""),
                     Component.literal(forBase ? "Upgrade costs: x" + l.costFactor() : ""))));
-            items.setItem(SLOTS[i], stack);
+            items.setItem(slots[i], stack);
         }
         boolean supply = HordeState.get(player.server).supplyMode;
         ItemStack toggle = new ItemStack(Items.CHEST);
@@ -191,8 +198,9 @@ public final class NightSiege implements ModInitializer {
                 toggleSupply(serverPlayer);
                 return;
             }
-            for (int i = 0; i < SLOTS.length; i++) {
-                if (SLOTS[i] == slot) {
+            int[] slots = slotsFor(first);
+            for (int i = 0; i < slots.length; i++) {
+                if (slots[i] == slot) {
                     choose(serverPlayer, HordeState.Level.values()[first.ordinal() + i]);
                     return;
                 }
