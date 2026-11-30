@@ -10,10 +10,10 @@ jobs:
           J=src/main/java/dev/nightsiege
           R=src/main/resources
           mkdir -p $J/mixin $R/data/nightsiege
-          mv Config.java Equipment.java Horde.java HordeManager.java HordeState.java NightSiege.java Waves.java $J/
-          mv MobMixin.java $J/mixin/
-          mv fabric.mod.json nightsiege.mixins.json $R/
-          mv waves.json $R/data/nightsiege/
+          if ls *.java >/dev/null 2>&1; then mv *.java $J/; fi
+          if [ -f $J/MobMixin.java ]; then mv $J/MobMixin.java $J/mixin/; fi
+          for f in fabric.mod.json nightsiege.mixins.json; do if [ -f $f ]; then mv $f $R/; fi; done
+          if [ -f waves.json ]; then mv waves.json $R/data/nightsiege/; fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
