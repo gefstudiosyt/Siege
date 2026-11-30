@@ -369,6 +369,10 @@ public final class NightSiege implements ModInitializer {
         items.setItem(15, named(Items.BRICKS, "Repair base"));
         items.setItem(16, named(Items.ENCHANTED_BOOK, "Skill tree"));
         items.setItem(22, named(Items.PAPER, "Help"));
+        items.setItem(20, named(s.oritechBase ? Items.REDSTONE_BLOCK : Items.OAK_PLANKS,
+                "Base type: " + (s.oritechBase ? "Oritech" : "Normal"),
+                s.oritechBase ? "Upgrades use Oritech materials" : "Upgrades use vanilla materials",
+                HordeManager.Base.oritechInstalled() ? "Click to switch before placing" : "Oritech is not installed"));
         player.openMenu(new SimpleMenuProvider(
                 (id, inventory, p) -> new HubMenu(id, inventory, items), Component.literal("Night Siege")));
     }
@@ -386,6 +390,12 @@ public final class NightSiege implements ModInitializer {
                 case 10 -> openMenu(p, false);
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
+                case 20 -> {
+                    if (canChange(p)) {
+                        p.sendSystemMessage(Component.literal("[Night Siege] " + HordeManager.Base.toggleType(p.server)));
+                    }
+                    openHub(p);
+                }
                 case 22 -> {
                     p.closeContainer();
                     help(p.createCommandSourceStack());

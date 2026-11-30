@@ -1,5 +1,6 @@
 package dev.nightsiege;
 
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
@@ -943,7 +944,7 @@ public final class HordeManager {
         public static String info(MinecraftServer server) {
             HordeState s = HordeState.get(server);
             String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/" + maxLevel(s) + ")";
-            String text = "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
+            String text = (s.oritechBase ? "Oritech base. " : "Normal base. ") + "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
                     + ", base: " + form + ", base points: " + s.basePoints + ", skill points: " + s.skillPoints;
             if (s.baseLevel > 0 && s.baseLevel < maxLevel(s)) {
                 text += ", next form costs " + cost(s) + " points";
@@ -968,8 +969,80 @@ public final class HordeManager {
         private record Material(Item item, int count, String name) {
         }
 
+        public static boolean oritechInstalled() {
+            return FabricLoader.getInstance().isModLoaded("oritech");
+        }
+
+        public static String toggleType(MinecraftServer server) {
+            HordeState s = HordeState.get(server);
+            if (s.baseLevel > 0) return "The base type is locked once the base is placed.";
+            if (!s.oritechBase && !oritechInstalled()) return "Install Oritech to choose the Oritech base.";
+            s.oritechBase = !s.oritechBase;
+            s.setDirty();
+            return "Base type: " + (s.oritechBase ? "Oritech" : "Normal");
+        }
+
+        /** Adds an Oritech cost, skipping names the installed version does not have. */
+        private static void need(List<Material> list, String name, int count) {
+            BuiltInRegistries.ITEM.getOptional(ResourceLocation.fromNamespaceAndPath("oritech", name))
+                    .ifPresent(item -> list.add(new Material(item, count, name.replace('_', ' '))));
+        }
+
+        private static List<Material> oritechMaterials(HordeState s) {
+            int f = s.baseDifficulty.costFactor();
+            List<Material> list = new ArrayList<>();
+            switch (s.baseLevel + 1) {
+                case 2 -> need(list, "nickel_ingot", 8 * f);
+                case 3 -> need(list, "steel_ingot", 8 * f);
+                case 4 -> {
+                    need(list, "steel_ingot", 16 * f);
+                    need(list, "plastic_sheet", 8 * f);
+                }
+                case 5 -> {
+                    need(list, "adamant_ingot", 4 * f);
+                    need(list, "processing_unit", 2 * f);
+                }
+                case 6 -> {
+                    need(list, "adamant_ingot", 8 * f);
+                    need(list, "energite_ingot", 4 * f);
+                }
+                case 7 -> {
+                    need(list, "energite_ingot", 8 * f);
+                    need(list, "processing_unit", 8 * f);
+                }
+                default -> {
+                    need(list, "energite_ingot", 12 * f);
+                    need(list, "adamant_ingot", 12 * f);
+                    need(list, "duratium_ingot", 4 * f);
+                }
+            }
+            return list;
+        }
+
+        /** Machines handed out when an Oritech base reaches a new form. */
+        private static void oritechReward(ServerPlayer p, HordeState s) {
+            boolean marked = s.supplyMode;
+            String[] rewards = switch (s.baseLevel) {
+                case 2 -> new String[]{"pulverizer_block", "basic_generator_block"};
+                case 3 -> new String[]{"powered_furnace_block", "energy_pipe"};
+                case 4 -> new String[]{"assembler_block", "foundry_block"};
+                case 5 -> new String[]{"centrifuge_block", "big_solar_panel_block"};
+                case 6 -> new String[]{"laser_arm_block"};
+                case 7 -> new String[]{"advanced_battery"};
+                default -> new String[]{"exo_chestplate"};
+            };
+            for (String name : rewards) {
+                giveModded(p, "oritech:" + name, name.equals("energy_pipe") ? 16 : 1, marked);
+            }
+        }
+
         /** Materials for the next form, multiplied by 1 (Easy) to 4 (Nightmare). */
         private static List<Material> materials(HordeState s) {
+            if (s.oritechBase) {
+                List<Material> list = oritechMaterials(s);
+                // Falls back to vanilla costs if Oritech has been removed.
+                if (!list.isEmpty()) return list;
+            }
             int f = s.baseDifficulty.costFactor();
             Material cobble = new Material(Items.COBBLESTONE, 32 * f, "cobblestone");
             return switch (s.baseLevel + 1) {
@@ -1040,10 +1113,11 @@ public final class HordeManager {
                 return "You cannot place a base at this height.";
             }
             s.basePos = origin.asLong();
+            if (!oritechInstalled()) s.oritechBase = false;
             s.baseLevel = 1;
             s.baseMode = true;
             s.setDirty();
-            build(level, origin, 1, s.baseDifficulty);
+            build(level, origin, 1, s.baseDifficulty, s.oritechBase);
             put(level, origin.offset(0, 0, -2), Blocks.LODESTONE);
             startingSupplies(player, s);
             return "Base placed: " + s.baseDifficulty.label + ". The difficulty is now locked.";
@@ -1101,7 +1175,8 @@ public final class HordeManager {
             s.basePoints -= cost(s);
             s.baseLevel++;
             s.setDirty();
-            build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
+            build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
+            if (s.oritechBase) oritechReward(player, s);
             return "Your base evolved into a " + FORMS[s.baseLevel - 1] + "!";
         }
 
@@ -1111,7 +1186,7 @@ public final class HordeManager {
             if (busy(server)) return "You cannot repair during a horde.";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
-            build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
+            build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
             return "Base repaired.";
         }
 
@@ -1157,7 +1232,7 @@ public final class HordeManager {
             }
             BlockPos origin = BlockPos.of(s.basePos);
             if (industry >= 2 && server.overworld().hasChunkAt(origin)) {
-                build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
+                build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
             }
         }
 
@@ -1216,14 +1291,19 @@ public final class HordeManager {
         }
 
         /** Never flattens terrain: it only fills open space, ground and earlier base blocks. */
-        private static void build(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty) {
+        private static void build(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty,
+                                  boolean oritech) {
             Block wall = WALLS[Math.min(tier, WALLS.length) - 1];
+            // Oritech bases get machine plating floors. Walls stay vanilla so hordes can still attack them.
+            Block plating = oritech ? BuiltInRegistries.BLOCK
+                    .getOptional(ResourceLocation.fromNamespaceAndPath("oritech", "machine_plating_block"))
+                    .orElse(null) : null;
             if (tier == 1) {
                 // Easy 9x9 dirt, Normal 5x5 dirt, Hard and Nightmare only the marker.
                 int radius = difficulty == HordeState.Level.BASE_EASY ? 4
                         : difficulty == HordeState.Level.BASE_NORMAL ? 2 : -1;
                 for (int x = -radius; x <= radius; x++) {
-                    for (int z = -radius; z <= radius; z++) floor(level, origin.offset(x, -1, z), Blocks.DIRT);
+                    for (int z = -radius; z <= radius; z++) floor(level, origin.offset(x, -1, z), plating != null ? plating : Blocks.DIRT);
                 }
                 if (difficulty == HordeState.Level.BASE_EASY) {
                     for (int x : new int[]{-4, 4}) {
@@ -1237,7 +1317,7 @@ public final class HordeManager {
                 for (int z = -7; z <= 7; z++) {
                     int ring = Math.max(Math.abs(x), Math.abs(z));
                     boolean doorway = x == 0 && z > 0;
-                    if (ring <= 6) floor(level, origin.offset(x, -1, z), wall);
+                    if (ring <= 6) floor(level, origin.offset(x, -1, z), plating != null ? plating : wall);
                     // Roof from Stronghold up.
                     if (ring <= 6 && tier >= 4) put(level, origin.offset(x, 4, z), wall);
                     if (ring == 6 || (ring == 7 && tier >= 4)) {
