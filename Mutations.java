@@ -49,6 +49,7 @@ public final class Mutations {
 
     static void roll(ServerLevel level, Mob mob, int day, Set<String> tactics) {
         if (!Config.get().mutations || !(mob instanceof Monster)) return;
+        if (!HordeState.get(level.getServer()).apocalypse) return;
         double chance = Math.min(0.4, 0.08 + (day - 10) * 0.003);
         if (level.getRandom().nextDouble() >= chance) return;
         List<Type> options = new ArrayList<>();

@@ -22,7 +22,7 @@ public final class Siege {
     /** Called when a horde mob has broken a block. */
     static void breached(ServerLevel level, BlockPos pos) {
         HordeState s = HordeState.get(level.getServer());
-        if (!s.baseMode || s.baseLevel == 0) return;
+        if (!s.apocalypse || !s.baseMode || s.baseLevel == 0) return;
         BlockPos base = BlockPos.of(s.basePos);
         int dx = pos.getX() - base.getX(), dz = pos.getZ() - base.getZ();
         if (Math.max(Math.abs(dx), Math.abs(dz)) > 14 || Math.abs(pos.getY() - base.getY()) > 10) return;
@@ -46,7 +46,9 @@ public final class Siege {
 
     /** Takes the repair materials. Returns null on success, otherwise what is missing. */
     static String payRepair(ServerPlayer player, HordeState s) {
-        if (!Config.get().repairsCostMaterials || s.supplyMode || s.wallDamage == 0) return null;
+        if (!s.apocalypse || !Config.get().repairsCostMaterials || s.supplyMode || s.wallDamage == 0) {
+            return null;
+        }
         int cost = repairCost(s);
         Inventory inventory = player.getInventory();
         int found = 0;
@@ -67,6 +69,7 @@ public final class Siege {
     /** A fence ring just outside the walls, with a gap at the entrance. */
     public static String barricade(ServerPlayer player) {
         HordeState s = HordeState.get(player.server);
+        if (!s.apocalypse) return "Barricades need Apocalypse mode.";
         if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
         if (HordeManager.busy(player.server)) return "You cannot build barricades during a horde.";
         ServerLevel level = player.server.overworld();

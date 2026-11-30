@@ -39,7 +39,7 @@ public final class Missions {
             return;
         }
         long time = server.overworld().getDayTime() % 24000L;
-        if (day < 3 || day <= s.lastMissionDay || time < 1000 || time > 6000 || HordeManager.busy(server)) return;
+        if (!s.apocalypse || day < 3 || day <= s.lastMissionDay || time < 1000 || time > 6000 || HordeManager.busy(server)) return;
         s.lastMissionDay = day;
         s.setDirty();
         if (server.overworld().getRandom().nextFloat() < 0.4f) offer(server);

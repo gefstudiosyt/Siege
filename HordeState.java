@@ -81,6 +81,8 @@ public final class HordeState extends SavedData {
     public int skillPoints = 0;
     /** Base specialization (0 = none, 1 Military, 2 Fortress, 3 Industrial) and its unlocked skills. */
     public int spec, specTier, lastProductionDay;
+    /** Game mode: mutations, new bosses and events, radio, siege warfare, specializations, Last Stand. */
+    public boolean apocalypse;
     /** Base blocks broken since the last repair. */
     public int wallDamage;
     /** Radio mission: target (0 = none), kills still needed and the last day to finish. */
@@ -130,6 +132,7 @@ public final class HordeState extends SavedData {
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
+        s.apocalypse = tag.getBoolean("apocalypse");
         s.spec = tag.getInt("spec");
         s.specTier = tag.getInt("specTier");
         s.lastProductionDay = tag.getInt("lastProductionDay");
@@ -191,6 +194,7 @@ public final class HordeState extends SavedData {
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
+        tag.putBoolean("apocalypse", apocalypse);
         tag.putInt("spec", spec);
         tag.putInt("specTier", specTier);
         tag.putInt("lastProductionDay", lastProductionDay);

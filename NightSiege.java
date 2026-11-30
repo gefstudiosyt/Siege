@@ -181,6 +181,8 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getPlayerOrException()))))
                                 .then(Commands.literal("barricade").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), Siege.barricade(ctx.getSource().getPlayerOrException())))))
+                        .then(Commands.literal("apocalypse").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), HordeManager.toggleApocalypse(ctx.getSource().getServer()))))
                         .then(Commands.literal("radio").executes(ctx ->
                                 reply(ctx.getSource(), Missions.status(ctx.getSource().getServer()))))
                         .then(Commands.literal("boss").requires(NightSiege::mayControl)
@@ -500,6 +502,10 @@ public final class NightSiege implements ModInitializer {
         }
     }
 
+    private static final int MODE_SLOT = 3;
+    /** Radio, barricades, specialization and The Last Stand. */
+    private static final int[] APOCALYPSE_SLOTS = {18, 19, 25, 26};
+
     /** The main menu: everything a player needs without typing commands. */
     private static void openHub(ServerPlayer player) {
         HordeState s = HordeState.get(player.server);
@@ -534,6 +540,18 @@ public final class NightSiege implements ModInitializer {
                 "Base type: " + (s.oritechBase ? "Oritech" : "Normal"),
                 s.oritechBase ? "Upgrades use Oritech materials" : "Upgrades use vanilla materials",
                 HordeManager.Base.oritechInstalled() ? "Click to switch before placing" : "Oritech is not installed"));
+        items.setItem(MODE_SLOT, named(s.apocalypse ? Items.WITHER_SKELETON_SKULL : Items.SKELETON_SKULL,
+                "Game mode: " + (s.apocalypse ? "APOCALYPSE" : "Normal"),
+                "Apocalypse adds mutations, new bosses,",
+                "new events, radio, siege warfare,",
+                "specializations and The Last Stand.",
+                "Click to switch"));
+        if (!s.apocalypse) {
+            for (int slot : APOCALYPSE_SLOTS) {
+                String name = items.getItem(slot).getHoverName().getString();
+                items.setItem(slot, named(Items.GRAY_DYE, name, "Needs Apocalypse mode"));
+            }
+        }
         player.openMenu(new SimpleMenuProvider(
                 (id, inventory, p) -> new HubMenu(id, inventory, items), Component.literal("Night Siege")));
     }
@@ -547,7 +565,19 @@ public final class NightSiege implements ModInitializer {
         public void clicked(int slot, int button, ClickType type, Player player) {
             sendAllDataToRemote();
             if (!(player instanceof ServerPlayer p)) return;
+            if (!HordeState.get(p.server).apocalypse
+                    && java.util.Arrays.stream(APOCALYPSE_SLOTS).anyMatch(locked -> locked == slot)) {
+                p.sendSystemMessage(Component.literal("[Night Siege] Turn on Apocalypse mode first."));
+                return;
+            }
             switch (slot) {
+                case MODE_SLOT -> {
+                    if (canChange(p)) {
+                        p.sendSystemMessage(Component.literal(
+                                "[Night Siege] " + HordeManager.toggleApocalypse(p.server)));
+                    }
+                    openHub(p);
+                }
                 case 10 -> openMenu(p, false);
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
@@ -633,6 +663,7 @@ public final class NightSiege implements ModInitializer {
             "Core mode (in the menu): protect the lodestone core or lose your base points.",
             "/horde menu - difficulty and supply-only mode",
             "/horde status - current day and enemies left",
+            "/horde apocalypse - switch Apocalypse mode (also in the menu)",
             "--- Base mode ---",
             "1. /horde base menu - pick a base difficulty",
             "2. /horde base place - place your base where you stand",
@@ -662,7 +693,7 @@ public final class NightSiege implements ModInitializer {
         int day = HordeManager.currentDay(server);
         HordeState s = HordeState.get(server);
         int left = s.hordes.stream().mapToInt(Horde::remaining).sum();
-        source.sendSuccess(() -> Component.literal("Day " + day + ", difficulty: " + (s.baseMode ? s.baseDifficulty.label : s.difficulty.label) + ", active hordes: " + s.hordes.size()
+        source.sendSuccess(() -> Component.literal("Day " + day + (s.apocalypse ? ", APOCALYPSE mode" : "") + ", difficulty: " + (s.baseMode ? s.baseDifficulty.label : s.difficulty.label) + ", active hordes: " + s.hordes.size()
                 + ", enemies left: " + left + (s.completed ? " (challenge complete)" : "")), false);
         return 1;
     }

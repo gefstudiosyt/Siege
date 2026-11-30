@@ -224,8 +224,8 @@ public final class HordeManager {
                 if (day >= 50 && day % 10 == 0) h.queue.add(new Horde.Pending(Variant.WARDEN_MUTANT.id(), 0));
                 if (day == 70 || day == 90 || day == c.finalDay) h.queue.add(new Horde.Pending(Variant.SIEGE_TITAN.id(), 0));
                 // Days 24, 44, 64... and 34, 54, 74...
-                if (day >= 24 && day % 20 == 4) h.queue.add(new Horde.Pending(Variant.BREACHER.id(), 0));
-                if (day >= 34 && day % 20 == 14) h.queue.add(new Horde.Pending(Variant.MOTHER.id(), 0));
+                if (s.apocalypse && day >= 24 && day % 20 == 4) h.queue.add(new Horde.Pending(Variant.BREACHER.id(), 0));
+                if (s.apocalypse && day >= 34 && day % 20 == 14) h.queue.add(new Horde.Pending(Variant.MOTHER.id(), 0));
             }
             h.queue.addAll(mobs);
             if (c.stagedWaves) {
@@ -260,6 +260,23 @@ public final class HordeManager {
         s.hordes.add(h);
         s.setDirty();
         return v.label + " is coming.";
+    }
+
+    public static String toggleApocalypse(MinecraftServer server) {
+        if (busy(server)) return "You cannot change the game mode during a horde.";
+        HordeState s = HordeState.get(server);
+        s.apocalypse = !s.apocalypse;
+        if (!s.apocalypse) {
+            s.standStartDay = 0;
+            s.mission = 0;
+        }
+        s.setDirty();
+        String text = s.apocalypse
+                ? "APOCALYPSE mode ON: mutations, new bosses and events, radio missions, siege warfare, "
+                        + "specializations and The Last Stand."
+                : "Apocalypse mode OFF. Your base and progress are kept.";
+        announce(server.getPlayerList().getPlayers(), text);
+        return "Game mode: " + (s.apocalypse ? "Apocalypse" : "Normal");
     }
 
     public static void stop(MinecraftServer server) {
@@ -1062,12 +1079,13 @@ public final class HordeManager {
 
         /** True if the base follows the specialization (1-3) and has at least that many of its skills. */
         static boolean has(HordeState s, int spec, int tier) {
-            return s.baseMode && s.baseLevel > 0 && s.spec == spec && s.specTier >= tier;
+            return s.apocalypse && s.baseMode && s.baseLevel > 0 && s.spec == spec && s.specTier >= tier;
         }
 
         /** Picks a specialization (spec 1-3). The choice is permanent. */
         public static String chooseSpec(MinecraftServer server, int spec) {
             HordeState s = HordeState.get(server);
+            if (!s.apocalypse) return "Specializations need Apocalypse mode.";
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot choose during a horde.";
             if (s.spec != 0) return "Your base is already " + SPECS[s.spec - 1] + ". The choice is permanent.";
@@ -1080,6 +1098,7 @@ public final class HordeManager {
         /** Buys the given skill (0-2) of the chosen specialization. */
         public static String buySpecSkill(MinecraftServer server, int spec, int tier) {
             HordeState s = HordeState.get(server);
+            if (!s.apocalypse) return "Specializations need Apocalypse mode.";
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot learn skills during a horde.";
             if (s.spec == 0) return "Choose a specialization first.";
@@ -1195,7 +1214,7 @@ public final class HordeManager {
         private static List<Material> materials(HordeState s) {
             List<Material> list = fullMaterials(s);
             // Industrial Engineering: a quarter off.
-            if (s.spec != 3 || s.specTier < 2) return list;
+            if (!has(s, 3, 2)) return list;
             return list.stream()
                     .map(m -> new Material(m.item(), (m.count() * 3 + 3) / 4, m.name()))
                     .toList();
@@ -1639,8 +1658,8 @@ public final class HordeManager {
             List<String> options = new ArrayList<>(List.of("assault", "bloodmoon"));
             if (day >= 16) options.add("siege");
             if (day >= 20) options.add("hunt");
-            if (day >= 12) options.add("blackout");
-            if (day >= 18) options.add("migration");
+            if (s.apocalypse && day >= 12) options.add("blackout");
+            if (s.apocalypse && day >= 18) options.add("migration");
             return options.get(server.overworld().getRandom().nextInt(options.size()));
         }
 
@@ -1856,6 +1875,7 @@ public final class HordeManager {
         public static String prepare(MinecraftServer server) {
             HordeState s = HordeState.get(server);
             if (busy(server)) return "Wait until the current horde is over.";
+            if (!s.apocalypse) return "The Last Stand needs Apocalypse mode.";
             if (s.standStartDay > 0) return "The Last Stand arrives on day " + s.standStartDay + ".";
             if (!s.baseMode || s.baseLevel == 0 || s.baseLevel < Base.maxLevel(s)) {
                 return "Locked: turn base mode on and evolve your base to its highest form.";
@@ -1870,7 +1890,9 @@ public final class HordeManager {
         /** Starts at once, skipping the requirements. For testing. */
         public static String startNow(MinecraftServer server) {
             stop(server);
-            begin(server, HordeState.get(server));
+            HordeState s = HordeState.get(server);
+            s.apocalypse = true;
+            begin(server, s);
             return "The Last Stand has begun.";
         }
 
