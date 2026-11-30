@@ -31,6 +31,8 @@ public final class Config {
     /** Runners, Brutes, Screamers and the other special mobs. */
     public boolean specialMobs = true;
     public boolean events = true;
+    /** Days to prepare between calling the Last Stand and the siege. */
+    public int lastStandPrepDays = 3;
     public boolean menuItem = true;
     /** Supply mode lets players keep items from these mods. */
     public java.util.List<String> supplyAllowedMods = new java.util.ArrayList<>(java.util.List.of("oritech"));

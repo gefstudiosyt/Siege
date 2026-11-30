@@ -79,6 +79,8 @@ public final class HordeState extends SavedData {
     public int basePoints = 0;
     public long basePos = 0;
     public int skillPoints = 0;
+    /** Last Stand: the day it begins (0 = not called) and the running phase (0 = none, 1 to 6). */
+    public int standStartDay, standPhase, standBreak, standSeconds, standKills, swarmRound, standBest;
     /** In core mode, losing the base core loses the fight. */
     public boolean coreMode = false;
     /** Base type: false is Normal, true is Oritech. */
@@ -122,6 +124,13 @@ public final class HordeState extends SavedData {
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
+        s.standStartDay = tag.getInt("standStartDay");
+        s.standPhase = tag.getInt("standPhase");
+        s.standBreak = tag.getInt("standBreak");
+        s.standSeconds = tag.getInt("standSeconds");
+        s.standKills = tag.getInt("standKills");
+        s.swarmRound = tag.getInt("swarmRound");
+        s.standBest = tag.getInt("standBest");
         s.coreMode = tag.getBoolean("coreMode");
         s.oritechBase = tag.getBoolean("oritechBase");
         s.coreDamage = tag.getInt("coreDamage");
@@ -168,6 +177,13 @@ public final class HordeState extends SavedData {
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
+        tag.putInt("standStartDay", standStartDay);
+        tag.putInt("standPhase", standPhase);
+        tag.putInt("standBreak", standBreak);
+        tag.putInt("standSeconds", standSeconds);
+        tag.putInt("standKills", standKills);
+        tag.putInt("swarmRound", swarmRound);
+        tag.putInt("standBest", standBest);
         tag.putBoolean("coreMode", coreMode);
         tag.putBoolean("oritechBase", oritechBase);
         tag.putInt("coreDamage", coreDamage);

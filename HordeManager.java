@@ -77,7 +77,7 @@ public final class HordeManager {
 
     public static boolean busy(MinecraftServer server) {
         HordeState s = HordeState.get(server);
-        return s.warningTicks >= 0 || !s.hordes.isEmpty();
+        return s.warningTicks >= 0 || !s.hordes.isEmpty() || s.standPhase > 0;
     }
 
     public static void tick(MinecraftServer server) {
@@ -107,12 +107,18 @@ public final class HordeManager {
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
         // May end the hordes, so it runs before they are looped over.
         Core.tick(server, s, players);
+        Stand.tick(server, s, players);
         for (Iterator<Horde> it = s.hordes.iterator(); it.hasNext(); ) {
             Horde h = it.next();
             update(server, s, h, players);
             if (h.remaining() == 0) {
                 h.bar.removeAllPlayers();
                 it.remove();
+                // Last Stand phases have their own rewards and progression.
+                if (s.standPhase > 0) {
+                    Stand.phaseCleared(s, members(h, players));
+                    continue;
+                }
                 learn(s, h);
                 report(h, members(h, players));
                 if (s.hordes.isEmpty()) s.event = "";
@@ -135,6 +141,8 @@ public final class HordeManager {
     private static void checkSchedule(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
         Config c = Config.get();
         int day = currentDay(server);
+        // No ordinary hordes while preparing for the Last Stand.
+        if (s.standStartDay > 0) return;
         if (players.isEmpty() || day <= s.lastWaveDay || day < c.firstHordeDay) return;
         if (s.completed && !c.endlessMode) return;
 
@@ -236,6 +244,9 @@ public final class HordeManager {
         // Mobs in unloaded chunks are removed when they next load.
         s.hordes.clear();
         s.warningTicks = -1;
+        s.standStartDay = 0;
+        s.standPhase = 0;
+        s.standBreak = 0;
         s.event = "";
         s.setDirty();
     }
@@ -259,6 +270,10 @@ public final class HordeManager {
             group.forEach(h.bar::addPlayer);
             h.bar.setName(Component.literal("Day " + h.day + " Horde: " + h.remaining() + " enemies left"));
             h.bar.setProgress(h.total == 0 ? 0f : Math.min(1f, h.remaining() / (float) h.total));
+            if (s.standPhase > 0) {
+                h.bar.setName(Component.literal("THE LAST STAND - " + Stand.PHASES[s.standPhase - 1]
+                        + (s.standPhase < 6 ? "  " + h.remaining() + " left" : "")));
+            }
             if (h.stages > 0) {
                 // The bar fills as you progress; the squares show waves, with flags on the huge ones.
                 StringBuilder track = new StringBuilder();
@@ -397,6 +412,10 @@ public final class HordeManager {
         for (Horde h : s.hordes) {
             if (!h.players.contains(source.getEntity().getUUID())) continue;
             h.playerKills.merge(source.getEntity().getUUID(), 1, Integer::sum);
+            if (s.standPhase > 0) {
+                s.standKills++;
+                s.setDirty();
+            }
             if (source.is(DamageTypeTags.IS_PROJECTILE)) h.rangedKills++;
             else h.meleeKills++;
         }
@@ -954,7 +973,7 @@ public final class HordeManager {
         }
 
         /** Easy 5 forms, Normal 6, Hard 7, Nightmare 8. */
-        private static int maxLevel(HordeState s) {
+        static int maxLevel(HordeState s) {
             if (s.baseDifficulty == HordeState.Level.BASE_MARATHON) return 8;
             return 4 + s.baseDifficulty.costFactor();
         }
@@ -1542,7 +1561,8 @@ public final class HordeManager {
     /** The lodestone placed with the base. If enemies wear it down, the horde is lost. */
     public static final class Core {
         static boolean active(HordeState s) {
-            return Config.get().baseCore && s.coreMode && s.baseMode && s.baseLevel > 0;
+            // The Last Stand always puts the core at risk.
+            return Config.get().baseCore && s.baseLevel > 0 && ((s.coreMode && s.baseMode) || s.standPhase > 0);
         }
 
         public static String toggle(MinecraftServer server) {
@@ -1595,9 +1615,175 @@ public final class HordeManager {
             }
             // Defeat: no rewards, and saved base points are lost. Forms and skills are kept.
             s.basePoints = 0;
+            if (s.standPhase > 0) Stand.finish(server, s, "The base core was destroyed.");
             s.coreDamage = 0;
             stop(server);
             announce(players, "DEFEAT! Your base core was destroyed. Your saved base points are lost.");
+        }
+    }
+
+    /** The endgame: a preparation period, then a six-phase siege and a score. */
+    public static final class Stand {
+        static final String[] PHASES = {
+                "Scouts", "First Wave", "The Breach", "Elite Wave", "The Boss", "Endless Swarm"};
+
+        public static String prepare(MinecraftServer server) {
+            HordeState s = HordeState.get(server);
+            if (busy(server)) return "Wait until the current horde is over.";
+            if (s.standStartDay > 0) return "The Last Stand arrives on day " + s.standStartDay + ".";
+            if (!s.baseMode || s.baseLevel == 0 || s.baseLevel < Base.maxLevel(s)) {
+                return "Locked: turn base mode on and evolve your base to its highest form.";
+            }
+            s.standStartDay = currentDay(server) + Math.max(1, Config.get().lastStandPrepDays);
+            s.setDirty();
+            announce(overworldPlayers(server), "A catastrophe is coming. The Last Stand begins on the night of day "
+                    + s.standStartDay + ". Prepare!");
+            return "The countdown has begun.";
+        }
+
+        /** Starts at once, skipping the requirements. For testing. */
+        public static String startNow(MinecraftServer server) {
+            stop(server);
+            begin(server, HordeState.get(server));
+            return "The Last Stand has begun.";
+        }
+
+        private static void begin(MinecraftServer server, HordeState s) {
+            s.standStartDay = 0;
+            s.warningTicks = -1;
+            s.event = "";
+            s.standPhase = 1;
+            s.standBreak = 10;
+            s.standSeconds = 0;
+            s.standKills = 0;
+            s.swarmRound = 0;
+            s.coreDamage = 0;
+            s.setDirty();
+            if (Core.active(s)) Core.restore(server.overworld(), s);
+            title(overworldPlayers(server), "THE LAST STAND");
+        }
+
+        /** Runs once a second. */
+        static void tick(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
+            if (players.isEmpty()) return;
+            if (s.standPhase == 0) {
+                if (s.standStartDay == 0 || !s.hordes.isEmpty()) return;
+                int day = currentDay(server);
+                long time = server.overworld().getDayTime() % 24000L;
+                if (day > s.standStartDay || (day == s.standStartDay && time >= 13000)) begin(server, s);
+                return;
+            }
+            s.standSeconds++;
+            s.setDirty();
+            if (s.hordes.isEmpty()) {
+                if (s.standBreak > 0) s.standBreak--;
+                else spawnPhase(s, players);
+            } else if (s.standPhase == 6) {
+                // The swarm never runs out; each refill is larger.
+                Horde h = s.hordes.get(0);
+                if (h.queue.size() < 10) {
+                    int size = 20 + 5 * s.swarmRound++;
+                    for (int i = 0; i < size; i++) {
+                        String type = i % 5 == 0 ? Variant.RUNNER.id()
+                                : i % 7 == 0 ? Variant.CRAWLER.id() : "minecraft:zombie";
+                        h.queue.add(new Horde.Pending(type, Math.min(4, s.swarmRound / 2)));
+                    }
+                    h.total += size;
+                }
+            }
+        }
+
+        private static void spawnPhase(HordeState s, List<ServerPlayer> players) {
+            Horde h = new Horde();
+            h.day = Config.get().finalDay;
+            h.difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
+            players.forEach(p -> h.players.add(p.getUUID()));
+            double scale = Config.get().enemyCountMultiplier * h.difficulty.count
+                    * (1 + Config.get().extraPlayerScaling * (players.size() - 1));
+            switch (s.standPhase) {
+                case 1 -> {
+                    add(h, Variant.RUNNER.id(), 6, 0, scale);
+                    add(h, Variant.STALKER.id(), 2, 0, scale);
+                }
+                case 2 -> {
+                    add(h, "minecraft:zombie", 18, 2, scale);
+                    add(h, "minecraft:skeleton", 8, 2, scale);
+                }
+                case 3 -> {
+                    add(h, Variant.BRUTE.id(), 4, 0, scale);
+                    add(h, Variant.DEMOLISHER.id(), 3, 0, scale);
+                    add(h, "minecraft:zombie", 10, 3, scale);
+                }
+                case 4 -> {
+                    add(h, Variant.HUNTER.id(), 1, 0, scale);
+                    add(h, Variant.SCREAMER.id(), 1, 0, scale);
+                    add(h, "minecraft:wither_skeleton", 6, 4, scale);
+                    add(h, "minecraft:vindicator", 5, 0, scale);
+                }
+                case 5 -> {
+                    h.queue.add(new Horde.Pending(Variant.SIEGE_TITAN.id(), 0));
+                    h.queue.add(new Horde.Pending(Variant.WARDEN_MUTANT.id(), 0));
+                    add(h, "minecraft:zombie", 10, 4, scale);
+                }
+                default -> add(h, "minecraft:zombie", 20, 1, scale);
+            }
+            h.total = h.queue.size();
+            s.hordes.add(h);
+            title(players, "Phase " + s.standPhase + ": " + PHASES[s.standPhase - 1]);
+        }
+
+        private static void add(Horde h, String type, int count, int gear, double scale) {
+            int total = (int) Math.max(1, Math.round(count * scale));
+            for (int i = 0; i < total; i++) h.queue.add(new Horde.Pending(type, gear));
+        }
+
+        static void phaseCleared(HordeState s, List<ServerPlayer> players) {
+            for (ServerPlayer p : players) {
+                Supply.give(p, Items.COOKED_BEEF, 8, s.supplyMode);
+                Supply.give(p, Items.ARROW, 32, s.supplyMode);
+                Supply.give(p, Items.GOLDEN_APPLE, 2, s.supplyMode);
+            }
+            if (s.standPhase == 5) {
+                title(players, "VICTORY!");
+                announce(players, "The boss has fallen. Now survive the Endless Swarm for a higher score.");
+            }
+            s.standPhase = Math.min(6, s.standPhase + 1);
+            s.standBreak = 20;
+            s.setDirty();
+        }
+
+        public static void onPlayerDeath(ServerPlayer player) {
+            MinecraftServer server = player.server;
+            HordeState s = HordeState.get(server);
+            // The swarm ends when nobody is left standing.
+            if (s.standPhase == 6 && overworldPlayers(server).isEmpty()) {
+                finish(server, s, "The swarm overwhelmed you.");
+                stop(server);
+            }
+        }
+
+        static void finish(MinecraftServer server, HordeState s, String reason) {
+            int cleared = s.standPhase - 1;
+            int skills = s.skills[0] + s.skills[1] + s.skills[2] + s.skills[3];
+            int coreLeft = Math.max(0, Core.maxHealth(s) - s.coreDamage);
+            double multiplier = (s.baseMode ? s.baseDifficulty : s.difficulty).count;
+            int score = (int) ((cleared * 1000 + s.standKills * 10 + s.standSeconds + s.baseLevel * 500
+                    + skills * 200 + coreLeft * 5 + currentDay(server) * 20) * multiplier);
+            s.standBest = Math.max(s.standBest, score);
+            s.setDirty();
+            List<ServerPlayer> everyone = server.getPlayerList().getPlayers();
+            announce(everyone, "THE LAST STAND IS OVER. " + reason
+                    + (cleared >= 5 ? " You beat the boss: VICTORY." : ""));
+            announce(everyone, "Phases cleared: " + cleared + ", kills: " + s.standKills + ", time: "
+                    + s.standSeconds / 60 + "m " + s.standSeconds % 60 + "s");
+            announce(everyone, "Final score: " + score + "  (best: " + s.standBest + ")");
+        }
+
+        private static void title(List<ServerPlayer> players, String text) {
+            for (ServerPlayer p : players) {
+                p.connection.send(new ClientboundSetTitleTextPacket(Component.literal(text)));
+                p.playNotifySound(SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 64f, 1f);
+            }
         }
     }
 }

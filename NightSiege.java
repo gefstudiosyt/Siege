@@ -104,6 +104,9 @@ public final class NightSiege implements ModInitializer {
         ServerEntityEvents.ENTITY_LOAD.register(HordeManager::onLoad);
         ServerEntityEvents.ENTITY_UNLOAD.register(HordeManager::onUnload);
         ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity instanceof ServerPlayer player) HordeManager.Stand.onPlayerDeath(player);
+        });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
             if (alive) return;
             // Supply kit first: it is only given to an empty inventory.
@@ -170,6 +173,11 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), HordeManager.Base.upgrade(ctx.getSource().getPlayerOrException()))))
                                 .then(Commands.literal("repair").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getServer())))))
+                        .then(Commands.literal("laststand").requires(NightSiege::mayControl)
+                                .executes(ctx -> reply(ctx.getSource(),
+                                        HordeManager.Stand.prepare(ctx.getSource().getServer())))
+                                .then(Commands.literal("now").executes(ctx -> reply(ctx.getSource(),
+                                        HordeManager.Stand.startNow(ctx.getSource().getServer())))))
                         .then(Commands.literal("event").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -432,6 +440,9 @@ public final class NightSiege implements ModInitializer {
         items.setItem(15, named(Items.BRICKS, "Repair base"));
         items.setItem(16, named(Items.ENCHANTED_BOOK, "Skill tree"));
         items.setItem(22, named(Items.PAPER, "Help"));
+        items.setItem(26, named(Items.NETHER_STAR, "The Last Stand",
+                s.standStartDay > 0 ? "Begins on day " + s.standStartDay : "The final siege",
+                "Needs your base at its highest form", "Best score: " + s.standBest));
         items.setItem(24, named(s.coreMode ? Items.BEACON : Items.GLASS,
                 "Core mode: " + (s.coreMode ? "ON" : "OFF"),
                 "Enemies can destroy your base core", "Click to switch"));
@@ -456,6 +467,12 @@ public final class NightSiege implements ModInitializer {
                 case 10 -> openMenu(p, false);
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
+                case 26 -> {
+                    p.closeContainer();
+                    if (canChange(p)) {
+                        p.sendSystemMessage(Component.literal("[Night Siege] " + HordeManager.Stand.prepare(p.server)));
+                    }
+                }
                 case 24 -> {
                     if (canChange(p)) {
                         p.sendSystemMessage(Component.literal("[Night Siege] " + HordeManager.Core.toggle(p.server)));
@@ -527,7 +544,7 @@ public final class NightSiege implements ModInitializer {
             "/horde base upgrade - evolve  |  /horde base skills - skill tree",
             "/horde base repair - fix walls  |  /horde base on or off",
             "--- Testing (world owner or operator) ---",
-            "/horde start <day>, stop, setday <day>",
+            "/horde start <day>, stop, setday <day>, laststand now",
             "/horde event <name> - assault, bloodmoon, siege, hunt, supply, settlement"};
 
     private static int help(CommandSourceStack source) {
