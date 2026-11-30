@@ -104,6 +104,8 @@ public final class HordeManager {
         if (!busy(server)) checkSchedule(server, s, players);
         if (!busy(server)) Events.daytime(server, s, players);
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
+        // May end the hordes, so it runs before they are looped over.
+        Core.tick(server, s, players);
         for (Iterator<Horde> it = s.hordes.iterator(); it.hasNext(); ) {
             Horde h = it.next();
             update(server, s, h, players);
@@ -111,6 +113,7 @@ public final class HordeManager {
                 h.bar.removeAllPlayers();
                 it.remove();
                 learn(s, h);
+                report(h, members(h, players));
                 if (s.hordes.isEmpty()) s.event = "";
                 if (s.baseMode) {
                     Base.onWaveWon(server, s, h, members(h, players));
@@ -166,6 +169,8 @@ public final class HordeManager {
         for (List<ServerPlayer> group : group(overworldPlayers(server))) {
             Horde h = new Horde();
             h.day = day;
+            s.coreDamage = 0;
+            if (Core.active(s)) Core.restore(server.overworld(), s);
             h.difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
             group.forEach(p -> h.players.add(p.getUUID()));
 
@@ -390,9 +395,20 @@ public final class HordeManager {
         HordeState s = HordeState.get(entity.getServer());
         for (Horde h : s.hordes) {
             if (!h.players.contains(source.getEntity().getUUID())) continue;
+            h.playerKills.merge(source.getEntity().getUUID(), 1, Integer::sum);
             if (source.is(DamageTypeTags.IS_PROJECTILE)) h.rangedKills++;
             else h.meleeKills++;
         }
+    }
+
+    /** Shown after a victory. */
+    private static void report(Horde h, List<ServerPlayer> players) {
+        String time = h.seconds / 60 + "m " + h.seconds % 60 + "s";
+        announce(players, "Battle report: " + h.total + " enemies beaten in " + time);
+        players.stream()
+                .sorted(Comparator.comparingInt((ServerPlayer p) -> h.playerKills.getOrDefault(p.getUUID(), 0)).reversed())
+                .forEach(p -> announce(players,
+                        p.getGameProfile().getName() + ": " + h.playerKills.getOrDefault(p.getUUID(), 0) + " kills"));
     }
 
     private static void learn(HordeState s, Horde h) {
@@ -511,26 +527,25 @@ public final class HordeManager {
     private static void ability(ServerLevel level, HordeState s, Horde h, Mob mob, ServerPlayer target,
                                 List<ServerPlayer> group) {
         Variant v = Variant.of(mob);
+        boolean breaker = v == Variant.BRUTE || v == Variant.DEMOLISHER || v == Variant.SIEGE_TITAN;
+        Vec3 goal = target.position();
+        // Breakers and about one in four ordinary mobs march on the core.
+        if (Core.active(s) && (breaker || (v == null && Math.floorMod(mob.getUUID().hashCode(), 4) == 0))) {
+            goal = Vec3.atBottomCenterOf(Core.pos(s));
+            mob.getNavigation().moveTo(goal.x, goal.y, goal.z, 1.0);
+        }
         if (v == null) return;
         switch (v) {
             case BRUTE -> {
-                if (h.seconds % 3 == 0) breakWalls(level, mob, target, 2.5f, 2);
+                if (h.seconds % 3 == 0) breakWalls(level, mob, goal, 2.5f, 2);
             }
-            case DEMOLISHER -> {
-                if (s.baseMode && s.baseLevel > 0) {
-                    BlockPos home = BlockPos.of(s.basePos);
-                    if (!mob.blockPosition().closerThan(home, 8)) {
-                        mob.getNavigation().moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.0);
-                    }
-                }
-                breakWalls(level, mob, target, 4f, 2);
-            }
+            case DEMOLISHER -> breakWalls(level, mob, goal, 4f, 2);
             case HUNTER -> {
                 if (!target.isCreative()) mob.setTarget(target);
                 mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 40, 0, false, false));
-                breakWalls(level, mob, target, 4f, 2);
+                breakWalls(level, mob, goal, 4f, 2);
             }
-            case SIEGE_TITAN -> breakWalls(level, mob, target, 4f, 5);
+            case SIEGE_TITAN -> breakWalls(level, mob, goal, 4f, 5);
             case SCREAMER -> {
                 // At most three calls for help per Screamer.
                 long calls = mob.getTags().stream().filter(t -> t.startsWith("nightsiege_call")).count();
@@ -565,16 +580,17 @@ public final class HordeManager {
     }
 
     /** Breaks blocks in the way. Chests and other containers are always spared. */
-    private static void breakWalls(ServerLevel level, Mob mob, ServerPlayer target, float maxHardness, int height) {
+    private static void breakWalls(ServerLevel level, Mob mob, Vec3 goal, float maxHardness, int height) {
         if (!level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)) return;
-        if (!mob.horizontalCollision && !(mob.getNavigation().isDone() && mob.distanceTo(target) > 3)) return;
-        Direction facing = Direction.getNearest(target.getX() - mob.getX(), 0, target.getZ() - mob.getZ());
+        if (!mob.horizontalCollision && !(mob.getNavigation().isDone() && mob.position().distanceTo(goal) > 3)) return;
+        Direction facing = Direction.getNearest(goal.x - mob.getX(), 0, goal.z - mob.getZ());
         int reach = mob.getBbWidth() > 1f ? 2 : 1;
         for (int y = 0; y < height; y++) {
             BlockPos pos = mob.blockPosition().relative(facing, reach).above(y);
             BlockState state = level.getBlockState(pos);
             float hardness = state.getDestroySpeed(level, pos);
-            if (!state.isAir() && !state.hasBlockEntity() && hardness >= 0 && hardness <= maxHardness) {
+            if (!state.isAir() && !state.is(Blocks.LODESTONE) && !state.hasBlockEntity()
+                    && !Config.get().protectedMods.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace()) && hardness >= 0 && hardness <= maxHardness) {
                 level.destroyBlock(pos, true, mob);
             }
         }
@@ -774,7 +790,8 @@ public final class HordeManager {
                 Inventory inventory = p.getInventory();
                 for (int i = 0; i < inventory.getContainerSize(); i++) {
                     ItemStack stack = inventory.getItem(i);
-                    if (stack.isEmpty() || isSupply(stack)) continue;
+                    if (stack.isEmpty() || isSupply(stack) || Config.get().supplyAllowedMods.contains(
+                            BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace())) continue;
                     // Set aside rather than deleted; returned when the mode is turned off.
                     stash(stash, inventory.removeItemNoUpdate(i));
                     s.setDirty();
@@ -798,6 +815,28 @@ public final class HordeManager {
             }
         }
 
+        private static final String MENU_MARK = "nightsiege_menu";
+
+        static boolean isMenu(ItemStack stack) {
+            return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).contains(MENU_MARK);
+        }
+
+        /** Gives the menu compass if the player has none. Supply mode always allows it. */
+        static void giveMenu(ServerPlayer p) {
+            if (!Config.get().menuItem) return;
+            Inventory inventory = p.getInventory();
+            for (int i = 0; i < inventory.getContainerSize(); i++) {
+                if (isMenu(inventory.getItem(i))) return;
+            }
+            ItemStack stack = new ItemStack(Items.RECOVERY_COMPASS);
+            CompoundTag mark = new CompoundTag();
+            mark.putBoolean(MARK, true);
+            mark.putBoolean(MENU_MARK, true);
+            stack.set(DataComponents.CUSTOM_DATA, CustomData.of(mark));
+            stack.set(DataComponents.CUSTOM_NAME, Component.literal("Night Siege Menu (right-click)"));
+            inventory.add(stack);
+        }
+
         private static boolean isSupply(ItemStack stack) {
             return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).contains(MARK);
         }
@@ -816,7 +855,9 @@ public final class HordeManager {
         private static void restore(ServerPlayer p, HordeState s) {
             Inventory inventory = p.getInventory();
             for (int i = 0; i < inventory.getContainerSize(); i++) {
-                if (isSupply(inventory.getItem(i))) inventory.removeItemNoUpdate(i);
+                if (isSupply(inventory.getItem(i)) && !isMenu(inventory.getItem(i))) {
+                    inventory.removeItemNoUpdate(i);
+                }
             }
             for (ItemStack stack : s.stash.remove(p.getUUID())) {
                 if (!inventory.add(stack)) p.drop(stack, false);
@@ -1108,6 +1149,9 @@ public final class HordeManager {
                     Supply.give(p, Items.TORCH, 16, marked);
                 }
                 if (industry >= 4) Supply.give(p, Items.DIAMOND, 2, marked);
+                if (industry >= 1) giveModded(p, "oritech:nickel_ingot", 4, marked);
+                if (industry >= 3) giveModded(p, "oritech:plastic_sheet", 8, marked);
+                if (industry >= 4) giveModded(p, "oritech:steel_ingot", 4, marked);
                 if (survival >= 1) Supply.give(p, Items.BREAD, 8, marked);
                 if (survival >= 4) Supply.give(p, Items.GOLDEN_APPLE, 2, marked);
             }
@@ -1115,6 +1159,12 @@ public final class HordeManager {
             if (industry >= 2 && server.overworld().hasChunkAt(origin)) {
                 build(server.overworld(), origin, s.baseLevel, s.baseDifficulty);
             }
+        }
+
+        /** Does nothing if the mod that owns the item is not installed. */
+        private static void giveModded(ServerPlayer p, String id, int count, boolean marked) {
+            BuiltInRegistries.ITEM.getOptional(ResourceLocation.parse(id))
+                    .ifPresent(item -> Supply.give(p, item, count, marked));
         }
 
         /** Runs once a second while base mode is on. */
@@ -1406,6 +1456,57 @@ public final class HordeManager {
         private static <T extends Mob> void guard(ServerLevel level, EntityType<T> type, BlockPos pos) {
             T mob = defender(level, type, pos);
             if (mob != null) mob.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        }
+    }
+
+    /** The lodestone placed with the base. If enemies wear it down, the horde is lost. */
+    public static final class Core {
+        static boolean active(HordeState s) {
+            return Config.get().baseCore && s.baseMode && s.baseLevel > 0;
+        }
+
+        static BlockPos pos(HordeState s) {
+            return BlockPos.of(s.basePos).offset(0, 0, -2);
+        }
+
+        public static int maxHealth(HordeState s) {
+            return 100 + 50 * Math.max(0, s.baseLevel - 1) + 25 * s.skills[0];
+        }
+
+        static void restore(ServerLevel level, HordeState s) {
+            if (level.hasChunkAt(pos(s)) && level.getBlockState(pos(s)).canBeReplaced()) {
+                level.setBlock(pos(s), Blocks.LODESTONE.defaultBlockState(), 3);
+            }
+        }
+
+        /** Once a second: each enemy next to the core damages it. */
+        static void tick(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
+            if (!active(s) || s.hordes.isEmpty()) return;
+            ServerLevel level = server.overworld();
+            BlockPos core = pos(s);
+            if (!level.hasChunkAt(core)) return;
+            int damage = 0;
+            for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(core).inflate(2.5),
+                    mob -> mob.isAlive() && mob.getTags().contains(TAG))) {
+                damage += Variant.of(m) == Variant.SIEGE_TITAN ? 5 : 1;
+            }
+            if (damage == 0) return;
+            s.coreDamage += Math.min(10, damage);
+            s.setDirty();
+
+            int left = maxHealth(s) - s.coreDamage;
+            if (left > 0) {
+                for (ServerPlayer p : players) {
+                    p.displayClientMessage(Component.literal("Your base core is under attack: "
+                            + left + "/" + maxHealth(s)), true);
+                }
+                return;
+            }
+            // Defeat: no rewards, and saved base points are lost. Forms and skills are kept.
+            s.basePoints = 0;
+            s.coreDamage = 0;
+            stop(server);
+            announce(players, "DEFEAT! Your base core was destroyed. Your saved base points are lost.");
         }
     }
 }

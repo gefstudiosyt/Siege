@@ -79,6 +79,7 @@ public final class HordeState extends SavedData {
     public int basePoints = 0;
     public long basePos = 0;
     public int skillPoints = 0;
+    public int coreDamage = 0;
     /** Night event for the current wave, or empty. */
     public String event = "";
     public int lastEventDay = 0;
@@ -117,6 +118,7 @@ public final class HordeState extends SavedData {
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
+        s.coreDamage = tag.getInt("coreDamage");
         s.event = tag.getString("event");
         s.lastEventDay = tag.getInt("lastEventDay");
         int[] unlocked = tag.getIntArray("skills");
@@ -160,6 +162,7 @@ public final class HordeState extends SavedData {
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
+        tag.putInt("coreDamage", coreDamage);
         tag.putString("event", event);
         tag.putInt("lastEventDay", lastEventDay);
         tag.putIntArray("skills", skills.clone());

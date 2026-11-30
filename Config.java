@@ -31,6 +31,13 @@ public final class Config {
     /** Runners, Brutes, Screamers and the other special mobs. */
     public boolean specialMobs = true;
     public boolean events = true;
+    public boolean menuItem = true;
+    /** Supply mode lets players keep items from these mods. */
+    public java.util.List<String> supplyAllowedMods = new java.util.ArrayList<>(java.util.List.of("oritech"));
+    /** Horde wall breakers never break blocks from these mods. */
+    public java.util.List<String> protectedMods = new java.util.ArrayList<>(java.util.List.of("oritech"));
+    /** In base mode, enemies can destroy the lodestone core and defeat you. */
+    public boolean baseCore = true;
     /** Each horde arrives in several waves with flags, instead of one stream. */
     public boolean stagedWaves = true;
     public int maxSecondsBetweenWaves = 45;
@@ -62,6 +69,8 @@ public final class Config {
 
     private void sanitize() {
         if (moddedMobs == null) moddedMobs = new java.util.LinkedHashMap<>();
+        if (supplyAllowedMods == null) supplyAllowedMods = new java.util.ArrayList<>();
+        if (protectedMods == null) protectedMods = new java.util.ArrayList<>();
         daysBetweenHordes = Math.max(1, daysBetweenHordes);
         firstHordeDay = Math.max(1, firstHordeDay);
         warningSeconds = Math.max(0, warningSeconds);

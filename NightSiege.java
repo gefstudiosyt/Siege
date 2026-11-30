@@ -10,6 +10,11 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.InteractionResultHolder;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerPlayer;
@@ -44,7 +49,32 @@ public final class NightSiege implements ModInitializer {
         ServerEntityEvents.ENTITY_UNLOAD.register(HordeManager::onUnload);
         ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
-            if (!alive) HordeManager.Supply.onRespawn(newPlayer);
+            if (alive) return;
+            // Supply kit first: it is only given to an empty inventory.
+            HordeManager.Supply.onRespawn(newPlayer);
+            HordeManager.Supply.giveMenu(newPlayer);
+        });
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                HordeManager.Supply.giveMenu(handler.getPlayer()));
+
+        // Right-click the menu compass, or the base core, to open the main menu.
+        UseItemCallback.EVENT.register((player, world, hand) -> {
+            ItemStack held = player.getItemInHand(hand);
+            if (player instanceof ServerPlayer serverPlayer && HordeManager.Supply.isMenu(held)) {
+                openHub(serverPlayer);
+                return InteractionResultHolder.success(held);
+            }
+            return InteractionResultHolder.pass(held);
+        });
+        UseBlockCallback.EVENT.register((player, world, hand, hit) -> {
+            if (!(player instanceof ServerPlayer serverPlayer) || hand != InteractionHand.MAIN_HAND
+                    || player.isShiftKeyDown() || world != serverPlayer.server.overworld()) {
+                return InteractionResult.PASS;
+            }
+            HordeState s = HordeState.get(serverPlayer.server);
+            if (s.baseLevel == 0 || !hit.getBlockPos().equals(HordeManager.Core.pos(s))) return InteractionResult.PASS;
+            openHub(serverPlayer);
+            return InteractionResult.SUCCESS;
         });
 
         EntitySleepEvents.ALLOW_SLEEPING.register((player, pos) -> {
@@ -57,7 +87,7 @@ public final class NightSiege implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> handler.getPlayer().sendSystemMessage(
                 Component.literal("[Night Siege] Difficulty: " + (HordeState.get(server).baseMode
                         ? HordeState.get(server).baseDifficulty : HordeState.get(server).difficulty).label
-                        + ". Type /horde help for the guide.")));
+                        + ". Right-click your menu compass to play.")));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
                 Commands.literal("horde")
@@ -172,6 +202,7 @@ public final class NightSiege implements ModInitializer {
                 Component.literal("Other items are set aside until"),
                 Component.literal("you turn this off. Click to switch."))));
         items.setItem(SUPPLY_SLOT, toggle);
+        items.setItem(8, named(Items.ARROW, "Back"));
         player.openMenu(new SimpleMenuProvider(
                 (id, inventory, p) -> new DifficultyMenu(id, inventory, items, first),
                 Component.literal(forBase ? "Base difficulty" : "Horde settings")));
@@ -196,6 +227,10 @@ public final class NightSiege implements ModInitializer {
             // Undo whatever the client predicted.
             sendAllDataToRemote();
             if (!(player instanceof ServerPlayer serverPlayer)) return;
+            if (slot == 8) {
+                openHub(serverPlayer);
+                return;
+            }
             if (slot == SUPPLY_SLOT) {
                 toggleSupply(serverPlayer);
                 return;
@@ -252,21 +287,26 @@ public final class NightSiege implements ModInitializer {
 
     private static final Item[] BRANCH_ICONS = {Items.SHIELD, Items.IRON_SWORD, Items.ANVIL, Items.GOLDEN_APPLE};
 
-    /** One row per branch: icon in column 0, its four skills in columns 2 to 5. */
+    /** A tree: one branch per row, skills joined left to right by connectors. */
     private static int openSkills(ServerPlayer player) {
         HordeState s = HordeState.get(player.server);
-        SimpleContainer items = new SimpleContainer(36);
+        SimpleContainer items = new SimpleContainer(45);
         for (int b = 0; b < 4; b++) {
             items.setItem(b * 9, named(BRANCH_ICONS[b], HordeManager.Base.BRANCHES[b],
                     "Skill points: " + s.skillPoints));
             for (int t = 0; t < 4; t++) {
                 boolean owned = s.skills[b] > t;
-                Item icon = owned ? Items.LIME_DYE : s.skills[b] == t ? Items.YELLOW_DYE : Items.GRAY_DYE;
-                items.setItem(b * 9 + 2 + t, named(icon, HordeManager.Base.SKILL_NAMES[b][t],
+                boolean next = s.skills[b] == t;
+                Item link = owned ? Items.LIME_STAINED_GLASS_PANE
+                        : next ? Items.YELLOW_STAINED_GLASS_PANE : Items.GRAY_STAINED_GLASS_PANE;
+                items.setItem(b * 9 + 1 + t * 2, named(link, " "));
+                Item icon = owned ? Items.ENCHANTED_BOOK : next ? Items.BOOK : Items.GRAY_DYE;
+                items.setItem(b * 9 + 2 + t * 2, named(icon, HordeManager.Base.SKILL_NAMES[b][t],
                         HordeManager.Base.SKILL_TEXT[b][t],
                         owned ? "Learned" : "Cost: " + (t + 1) + ", needs base form " + (t + 2)));
             }
         }
+        items.setItem(40, named(Items.ARROW, "Back"));
         player.openMenu(new SimpleMenuProvider(
                 (id, inventory, p) -> new SkillMenu(id, inventory, items), Component.literal("Skill tree")));
         return 1;
@@ -283,20 +323,88 @@ public final class NightSiege implements ModInitializer {
 
     private static final class SkillMenu extends ChestMenu {
         SkillMenu(int id, Inventory inventory, SimpleContainer items) {
-            super(MenuType.GENERIC_9x4, id, inventory, items, 4);
+            super(MenuType.GENERIC_9x5, id, inventory, items, 5);
         }
 
         @Override
         public void clicked(int slot, int button, ClickType type, Player player) {
             sendAllDataToRemote();
-            if (!(player instanceof ServerPlayer serverPlayer) || slot < 0 || slot >= 36) return;
-            int branch = slot / 9, tier = slot % 9 - 2;
-            if (tier < 0 || tier > 3) return;
+            if (!(player instanceof ServerPlayer serverPlayer) || slot < 0) return;
+            if (slot == 40) {
+                openHub(serverPlayer);
+                return;
+            }
+            // Skills sit in columns 2, 4, 6 and 8 of the first four rows.
+            int column = slot % 9;
+            if (slot >= 36 || column < 2 || column % 2 != 0) return;
+            int branch = slot / 9, tier = column / 2 - 1;
             serverPlayer.closeContainer();
             if (!canChange(serverPlayer)) return;
             serverPlayer.sendSystemMessage(Component.literal(
                     "[Night Siege] " + HordeManager.Base.buySkill(serverPlayer.server, branch, tier)));
             openSkills(serverPlayer);
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player player, int slot) {
+            return ItemStack.EMPTY;
+        }
+    }
+
+    /** The main menu: everything a player needs without typing commands. */
+    private static void openHub(ServerPlayer player) {
+        HordeState s = HordeState.get(player.server);
+        SimpleContainer items = new SimpleContainer(27);
+        int left = s.hordes.stream().mapToInt(Horde::remaining).sum();
+        items.setItem(4, named(Items.CLOCK, "Day " + HordeManager.currentDay(player.server),
+                "Enemies left: " + left, "Base points: " + s.basePoints, "Skill points: " + s.skillPoints));
+        items.setItem(10, named(Items.IRON_SWORD, "Difficulty", s.difficulty.label, "Also: supply-only mode"));
+        items.setItem(11, named(Items.NETHERITE_SWORD, "Base difficulty", s.baseDifficulty.label,
+                "Pick before placing your base"));
+        items.setItem(12, named(Items.LODESTONE, "Place base here", "Places your base where you stand",
+                "This locks the base difficulty"));
+        items.setItem(13, named(s.baseMode ? Items.LIME_DYE : Items.GRAY_DYE,
+                "Base mode: " + (s.baseMode ? "ON" : "OFF"), "Click to switch"));
+        items.setItem(14, named(Items.ANVIL, "Evolve base", HordeManager.Base.info(player.server)));
+        items.setItem(15, named(Items.BRICKS, "Repair base"));
+        items.setItem(16, named(Items.ENCHANTED_BOOK, "Skill tree"));
+        items.setItem(22, named(Items.PAPER, "Help"));
+        player.openMenu(new SimpleMenuProvider(
+                (id, inventory, p) -> new HubMenu(id, inventory, items), Component.literal("Night Siege")));
+    }
+
+    private static final class HubMenu extends ChestMenu {
+        HubMenu(int id, Inventory inventory, SimpleContainer items) {
+            super(MenuType.GENERIC_9x3, id, inventory, items, 3);
+        }
+
+        @Override
+        public void clicked(int slot, int button, ClickType type, Player player) {
+            sendAllDataToRemote();
+            if (!(player instanceof ServerPlayer p)) return;
+            switch (slot) {
+                case 10 -> openMenu(p, false);
+                case 11 -> openMenu(p, true);
+                case 16 -> openSkills(p);
+                case 22 -> {
+                    p.closeContainer();
+                    help(p.createCommandSourceStack());
+                }
+                case 12, 13, 14, 15 -> {
+                    p.closeContainer();
+                    if (!canChange(p)) return;
+                    String result = switch (slot) {
+                        case 12 -> HordeManager.Base.place(p);
+                        case 13 -> HordeState.get(p.server).baseMode
+                                ? HordeManager.Base.disable(p.server) : HordeManager.Base.enable(p);
+                        case 14 -> HordeManager.Base.upgrade(p);
+                        default -> HordeManager.Base.repair(p.server);
+                    };
+                    p.sendSystemMessage(Component.literal("[Night Siege] " + result));
+                }
+                default -> {
+                }
+            }
         }
 
         @Override
@@ -327,6 +435,7 @@ public final class NightSiege implements ModInitializer {
     private static final String[] HELP = {
             "--- Night Siege guide ---",
             "A horde comes every second night. Beat all its waves to win.",
+            "In base mode, protect the lodestone core or you lose your base points.",
             "/horde menu - difficulty and supply-only mode",
             "/horde status - current day and enemies left",
             "--- Base mode ---",

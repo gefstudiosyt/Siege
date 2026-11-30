@@ -26,6 +26,8 @@ public final class Horde {
 
     public int day;
     public int total;
+    /** For the battle report. Not saved. */
+    public final Map<UUID, Integer> playerKills = new HashMap<>();
     /** Current wave and wave count; stages is 0 when waves are turned off. */
     public int stage, stages;
     /** Mobs still to be released in this wave, its size, and its age. */
