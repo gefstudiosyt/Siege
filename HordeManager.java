@@ -102,7 +102,14 @@ public final class HordeManager {
             s.setDirty();
         }
 
+        for (Horde h : s.hordes) {
+            for (UUID id : h.alive.keySet()) {
+                if (server.overworld().getEntity(id) instanceof Mob mob) Mutations.climb(mob);
+            }
+        }
+
         if (++ticks % 20 != 0) return;
+        Missions.tick(server, s, players);
         if (!busy(server)) checkSchedule(server, s, players);
         if (!busy(server)) Events.daytime(server, s, players);
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
@@ -216,6 +223,9 @@ public final class HordeManager {
             if (c.specialMobs) {
                 if (day >= 50 && day % 10 == 0) h.queue.add(new Horde.Pending(Variant.WARDEN_MUTANT.id(), 0));
                 if (day == 70 || day == 90 || day == c.finalDay) h.queue.add(new Horde.Pending(Variant.SIEGE_TITAN.id(), 0));
+                // Days 24, 44, 64... and 34, 54, 74...
+                if (day >= 24 && day % 20 == 4) h.queue.add(new Horde.Pending(Variant.BREACHER.id(), 0));
+                if (day >= 34 && day % 20 == 14) h.queue.add(new Horde.Pending(Variant.MOTHER.id(), 0));
             }
             h.queue.addAll(mobs);
             if (c.stagedWaves) {
@@ -229,6 +239,27 @@ public final class HordeManager {
             s.hordes.add(h);
             announce(group, "The day " + day + " horde is here: " + h.total + " enemies!");
         }
+    }
+
+    /** For testing: a horde containing only one boss. */
+    public static String testBoss(MinecraftServer server, String name) {
+        Variant v = Variant.byId("nightsiege:" + name);
+        if (v != Variant.BREACHER && v != Variant.MOTHER) return "Bosses: breacher, mother";
+        stop(server);
+        HordeState s = HordeState.get(server);
+        List<ServerPlayer> players = overworldPlayers(server);
+        if (players.isEmpty()) return "A player must be in the Overworld.";
+        Horde h = new Horde();
+        h.day = currentDay(server);
+        h.difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
+        players.forEach(p -> h.players.add(p.getUUID()));
+        h.queue.add(new Horde.Pending(v.id(), 0));
+        h.total = 1;
+        s.coreDamage = 0;
+        if (Core.active(s)) Core.restore(server.overworld(), s);
+        s.hordes.add(h);
+        s.setDirty();
+        return v.label + " is coming.";
     }
 
     public static void stop(MinecraftServer server) {
@@ -290,6 +321,9 @@ public final class HordeManager {
 
         RandomSource random = level.getRandom();
         h.seconds++;
+        if (s.event.equals("blackout") && h.seconds % 15 == 1) {
+            for (ServerPlayer p : group) p.addEffect(new MobEffectInstance(MobEffects.DARKNESS, 120));
+        }
         if (group.stream().anyMatch(p -> level.canSeeSky(p.blockPosition())
                 && heightAboveGround(level, p) >= 4)) h.highSeconds++;
         if (group.stream().anyMatch(p -> !level.canSeeSky(p.blockPosition()))) h.coveredSeconds++;
@@ -305,6 +339,7 @@ public final class HordeManager {
                 }
                 aggro(mob, target);
                 ability(level, s, h, mob, target, group);
+                Mutations.tick(level, mob, group);
                 if (s.event.equals("bloodmoon")) {
                     mob.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SPEED, 40, 0, false, false));
                     mob.addEffect(new MobEffectInstance(MobEffects.DAMAGE_BOOST, 40, 0, false, false));
@@ -380,6 +415,9 @@ public final class HordeManager {
         if (follow != null && follow.getBaseValue() < 80) follow.setBaseValue(80);
         if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
         if (variant != null) variant.apply(mob);
+        else if (!(mob instanceof WitherBoss)) {
+            Mutations.roll(level, mob, h.day, HordeState.get(level.getServer()).tactics);
+        }
         scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health);
         scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee);
         mob.setHealth(mob.getMaxHealth());
@@ -410,6 +448,12 @@ public final class HordeManager {
     public static void onDeath(LivingEntity entity, DamageSource source) {
         if (!entity.getTags().contains(TAG) || !(source.getEntity() instanceof ServerPlayer)) return;
         HordeState s = HordeState.get(entity.getServer());
+        Variant boss = entity instanceof Mob mob ? Variant.of(mob) : null;
+        if ((boss == Variant.BREACHER || boss == Variant.MOTHER) && source.getEntity() instanceof ServerPlayer killer) {
+            Supply.give(killer, Items.DIAMOND, 4, s.supplyMode);
+            Supply.give(killer, Items.GOLDEN_APPLE, 2, s.supplyMode);
+            announce(overworldPlayers(killer.server), boss.label + " has fallen!");
+        }
         for (Horde h : s.hordes) {
             if (!h.players.contains(source.getEntity().getUUID())) continue;
             h.playerKills.merge(source.getEntity().getUUID(), 1, Integer::sum);
@@ -471,7 +515,9 @@ public final class HordeManager {
         DEMOLISHER("Demolisher", "minecraft:zombie", 2.0, 1.0, 1.0, 1.15),
         WARDEN_MUTANT("Warden Mutant", "minecraft:ravager", 2.0, 1.1, 1.2, 1.25),
         SIEGE_TITAN("Siege Titan", "minecraft:zombie", 15.0, 0.95, 2.0, 3.0),
-        HUNTER("The Hunter", "minecraft:vindicator", 5.0, 1.15, 1.2, 1.25);
+        HUNTER("The Hunter", "minecraft:vindicator", 5.0, 1.15, 1.2, 1.25),
+        BREACHER("The Breacher", "minecraft:ravager", 3.0, 0.9, 1.2, 1.5),
+        MOTHER("The Mother", "minecraft:husk", 20.0, 0.7, 1.5, 2.2);
 
         final String label, base;
         final double health, speed, damage, size;
@@ -506,14 +552,15 @@ public final class HordeManager {
         void apply(Mob mob) {
             mob.addTag(tag());
             mob.setCustomName(Component.literal(label));
-            mob.setCustomNameVisible(this == WARDEN_MUTANT || this == SIEGE_TITAN || this == HUNTER);
+            mob.setCustomNameVisible(this == WARDEN_MUTANT || this == SIEGE_TITAN || this == HUNTER
+                    || this == BREACHER || this == MOTHER);
             if (mob instanceof Zombie zombie) zombie.setBaby(false);
             scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), health);
             scaleAttribute(mob.getAttribute(Attributes.MOVEMENT_SPEED), speed);
             scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), damage);
             AttributeInstance scale = mob.getAttribute(Attributes.SCALE);
             if (scale != null) scale.setBaseValue(size);
-            if (this == SIEGE_TITAN) {
+            if (this == SIEGE_TITAN || this == BREACHER || this == MOTHER) {
                 AttributeInstance knockback = mob.getAttribute(Attributes.KNOCKBACK_RESISTANCE);
                 if (knockback != null) knockback.setBaseValue(1.0);
             }
@@ -548,7 +595,8 @@ public final class HordeManager {
     private static void ability(ServerLevel level, HordeState s, Horde h, Mob mob, ServerPlayer target,
                                 List<ServerPlayer> group) {
         Variant v = Variant.of(mob);
-        boolean breaker = v == Variant.BRUTE || v == Variant.DEMOLISHER || v == Variant.SIEGE_TITAN;
+        boolean breaker = v == Variant.BRUTE || v == Variant.DEMOLISHER || v == Variant.SIEGE_TITAN
+                || v == Variant.BREACHER;
         Vec3 goal = target.position();
         // Breakers and about one in four ordinary mobs march on the core.
         if (Core.active(s) && (breaker || (v == null && Math.floorMod(mob.getUUID().hashCode(), 4) == 0))) {
@@ -573,6 +621,27 @@ public final class HordeManager {
             }
             case SIEGE_TITAN -> {
                 if (!held) breakWalls(level, mob, goal, 4f, 5);
+            }
+            case BREACHER -> {
+                if (!held) breakWalls(level, mob, goal, 4f, 4, 1);
+                double away = mob.distanceTo(target);
+                if (h.seconds % 10 == 0 && away > 6 && away < 24) {
+                    Vec3 rush = target.position().subtract(mob.position()).normalize().scale(1.4);
+                    mob.setDeltaMovement(rush.x, 0.3, rush.z);
+                    level.playSound(null, mob.blockPosition(), SoundEvents.RAVAGER_ROAR, SoundSource.HOSTILE, 3f, 0.8f);
+                }
+            }
+            case MOTHER -> {
+                // Up to six broods.
+                long broods = mob.getTags().stream().filter(t -> t.startsWith("nightsiege_brood")).count();
+                if (h.seconds % 10 == 0 && broods < 6 && mob.distanceTo(target) < 64) {
+                    mob.addTag("nightsiege_brood" + broods);
+                    level.playSound(null, mob.blockPosition(), SoundEvents.GHAST_SCREAM, SoundSource.HOSTILE, 3f, 0.6f);
+                    h.queue.addFirst(new Horde.Pending(Variant.CRAWLER.id(), 0));
+                    for (int i = 0; i < 2; i++) h.queue.addFirst(new Horde.Pending(Variant.RUNNER.id(), 0));
+                    h.total += 3;
+                    h.stageLeft += 3;
+                }
             }
             case SCREAMER -> {
                 // At most three calls for help per Screamer.
@@ -609,17 +678,26 @@ public final class HordeManager {
 
     /** Breaks blocks in the way. Chests and other containers are always spared. */
     private static void breakWalls(ServerLevel level, Mob mob, Vec3 goal, float maxHardness, int height) {
+        breakWalls(level, mob, goal, maxHardness, height, 0);
+    }
+
+    /** halfWidth 0 breaks one column, 1 breaks three. */
+    private static void breakWalls(ServerLevel level, Mob mob, Vec3 goal, float maxHardness, int height,
+                                   int halfWidth) {
         if (!level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)) return;
         if (!mob.horizontalCollision && !(mob.getNavigation().isDone() && mob.position().distanceTo(goal) > 3)) return;
         Direction facing = Direction.getNearest(goal.x - mob.getX(), 0, goal.z - mob.getZ());
         int reach = mob.getBbWidth() > 1f ? 2 : 1;
-        for (int y = 0; y < height; y++) {
-            BlockPos pos = mob.blockPosition().relative(facing, reach).above(y);
+        for (int i = 0; i < height * (2 * halfWidth + 1); i++) {
+            int y = i % height, side = i / height - halfWidth;
+            BlockPos pos = mob.blockPosition().relative(facing, reach)
+                    .relative(facing.getClockWise(), side).above(y);
             BlockState state = level.getBlockState(pos);
             float hardness = state.getDestroySpeed(level, pos);
             if (!state.isAir() && !state.is(Blocks.LODESTONE) && !state.hasBlockEntity()
                     && !Config.get().protectedMods.contains(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace()) && hardness >= 0 && hardness <= maxHardness) {
                 level.destroyBlock(pos, true, mob);
+                Siege.breached(level, pos);
             }
         }
     }
@@ -631,7 +709,8 @@ public final class HordeManager {
 
     private static boolean isBoss(Horde.Pending p) {
         return p.type().equals("minecraft:wither") || p.type().equals(Variant.WARDEN_MUTANT.id())
-                || p.type().equals(Variant.SIEGE_TITAN.id());
+                || p.type().equals(Variant.SIEGE_TITAN.id()) || p.type().equals(Variant.BREACHER.id())
+                || p.type().equals(Variant.MOTHER.id());
     }
 
     /** Starts the next wave once this one is mostly beaten, or after a time limit. */
@@ -1259,19 +1338,25 @@ public final class HordeManager {
             }
             s.basePoints -= cost(s);
             s.baseLevel++;
+            s.wallDamage = 0;
             s.setDirty();
             build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
             if (s.oritechBase) oritechReward(player, s);
             return "Your base evolved into a " + FORMS[s.baseLevel - 1] + "!";
         }
 
-        public static String repair(MinecraftServer server) {
+        public static String repair(ServerPlayer player) {
+            MinecraftServer server = player.server;
             HordeState s = HordeState.get(server);
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot repair during a horde.";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
+            String missing = Siege.payRepair(player, s);
+            if (missing != null) return missing;
             build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
+            s.wallDamage = 0;
+            s.setDirty();
             return "Base repaired.";
         }
 
@@ -1326,6 +1411,7 @@ public final class HordeManager {
             }
             BlockPos origin = BlockPos.of(s.basePos);
             if (industry >= 2 && server.overworld().hasChunkAt(origin)) {
+                s.wallDamage = 0;
                 build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
             }
         }
@@ -1359,13 +1445,14 @@ public final class HordeManager {
             List<Mob> enemies = level.getEntitiesOfClass(Mob.class, new AABB(origin).inflate(32),
                     m -> m.isAlive() && m.getTags().contains(TAG));
             Mob nearest = null;
+            boolean powered = !s.event.equals("blackout");
             for (Mob m : enemies) {
                 double distance = m.position().distanceTo(center);
                 if (defense >= 2 && distance <= 10) m.hurt(level.damageSources().magic(), 2f);
-                if (defense >= 3) m.addEffect(new MobEffectInstance(MobEffects.GLOWING, 60, 0, false, false));
+                if (powered && defense >= 3) m.addEffect(new MobEffectInstance(MobEffects.GLOWING, 60, 0, false, false));
                 if (distance <= 20 && (nearest == null || distance < nearest.position().distanceTo(center))) nearest = m;
             }
-            if (defense >= 4 && nearest != null) nearest.hurt(level.damageSources().magic(), 6f);
+            if (powered && defense >= 4 && nearest != null) nearest.hurt(level.damageSources().magic(), 6f);
 
             if (has(s, 2, 2)) {
                 for (Mob m : enemies) {
@@ -1374,7 +1461,7 @@ public final class HordeManager {
                     }
                 }
             }
-            if (has(s, 1, 2)) {
+            if (powered && has(s, 1, 2)) {
                 List<Mob> targets = enemies.stream()
                         .filter(m -> m.isAlive() && m.position().distanceTo(center) <= 24)
                         .sorted(Comparator.comparingDouble((Mob m) -> m.position().distanceToSqr(center)))
@@ -1537,7 +1624,8 @@ public final class HordeManager {
 
     /** Night events change a wave; day events add something to find in the world. */
     public static final class Events {
-        public static final List<String> NAMES = List.of("assault", "bloodmoon", "siege", "hunt", "supply", "settlement");
+        public static final List<String> NAMES = List.of(
+                "assault", "bloodmoon", "siege", "hunt", "blackout", "migration", "supply", "settlement", "radio");
 
         /** Harder difficulties see events more often. */
         private static boolean happens(MinecraftServer server, HordeState s) {
@@ -1551,6 +1639,8 @@ public final class HordeManager {
             List<String> options = new ArrayList<>(List.of("assault", "bloodmoon"));
             if (day >= 16) options.add("siege");
             if (day >= 20) options.add("hunt");
+            if (day >= 12) options.add("blackout");
+            if (day >= 18) options.add("migration");
             return options.get(server.overworld().getRandom().nextInt(options.size()));
         }
 
@@ -1560,6 +1650,8 @@ public final class HordeManager {
                 case "bloodmoon" -> "WARNING: Blood Moon. A long night, and enemies are faster and stronger.";
                 case "siege" -> "WARNING: Siege Night. Wall breakers are coming.";
                 case "hunt" -> "WARNING: The Hunt. Something is tracking you, and walls will not stop it.";
+                case "blackout" -> "WARNING: Blackout. Darkness falls, and base turrets and watchtower go offline.";
+                case "migration" -> "WARNING: Migration. A huge river of the infected is passing through.";
                 default -> "";
             };
         }
@@ -1576,6 +1668,11 @@ public final class HordeManager {
                     addSpecial(mobs, Variant.BRUTE, day, 1, 2, scale);
                 }
                 case "hunt" -> h.queue.add(new Horde.Pending(Variant.HUNTER.id(), 0));
+                case "blackout" -> addSpecial(mobs, Variant.STALKER, day, 1, 2, scale);
+                case "migration" -> {
+                    int crowd = Math.max(20, mobs.size());
+                    for (int i = 0; i < crowd; i++) mobs.add(new Horde.Pending("minecraft:zombie", 0));
+                }
                 default -> {
                 }
             }
@@ -1718,7 +1815,8 @@ public final class HordeManager {
             int damage = 0;
             for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(core).inflate(2.5),
                     mob -> mob.isAlive() && mob.getTags().contains(TAG))) {
-                damage += Variant.of(m) == Variant.SIEGE_TITAN ? 5 : 1;
+                Variant v = Variant.of(m);
+                damage += v == Variant.SIEGE_TITAN || v == Variant.BREACHER ? 5 : 1;
             }
             if (damage == 0) {
                 if (Base.has(s, 2, 3) && s.coreDamage > 0) {
@@ -1838,6 +1936,7 @@ public final class HordeManager {
                     add(h, "minecraft:skeleton", 8, 2, scale);
                 }
                 case 3 -> {
+                    h.queue.add(new Horde.Pending(Variant.BREACHER.id(), 0));
                     add(h, Variant.BRUTE.id(), 4, 0, scale);
                     add(h, Variant.DEMOLISHER.id(), 3, 0, scale);
                     add(h, "minecraft:zombie", 10, 3, scale);
@@ -1851,6 +1950,7 @@ public final class HordeManager {
                 case 5 -> {
                     h.queue.add(new Horde.Pending(Variant.SIEGE_TITAN.id(), 0));
                     h.queue.add(new Horde.Pending(Variant.WARDEN_MUTANT.id(), 0));
+                    h.queue.add(new Horde.Pending(Variant.MOTHER.id(), 0));
                     add(h, "minecraft:zombie", 10, 4, scale);
                 }
                 default -> add(h, "minecraft:zombie", 20, 1, scale);

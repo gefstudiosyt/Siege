@@ -81,6 +81,10 @@ public final class HordeState extends SavedData {
     public int skillPoints = 0;
     /** Base specialization (0 = none, 1 Military, 2 Fortress, 3 Industrial) and its unlocked skills. */
     public int spec, specTier, lastProductionDay;
+    /** Base blocks broken since the last repair. */
+    public int wallDamage;
+    /** Radio mission: target (0 = none), kills still needed and the last day to finish. */
+    public int mission, missionLeft, missionDeadline, lastMissionDay;
     /** Last Stand: the day it begins (0 = not called) and the running phase (0 = none, 1 to 6). */
     public int standStartDay, standPhase, standBreak, standSeconds, standKills, swarmRound, standBest;
     /** In core mode, losing the base core loses the fight. */
@@ -129,6 +133,11 @@ public final class HordeState extends SavedData {
         s.spec = tag.getInt("spec");
         s.specTier = tag.getInt("specTier");
         s.lastProductionDay = tag.getInt("lastProductionDay");
+        s.wallDamage = tag.getInt("wallDamage");
+        s.mission = tag.getInt("mission");
+        s.missionLeft = tag.getInt("missionLeft");
+        s.missionDeadline = tag.getInt("missionDeadline");
+        s.lastMissionDay = tag.getInt("lastMissionDay");
         s.standStartDay = tag.getInt("standStartDay");
         s.standPhase = tag.getInt("standPhase");
         s.standBreak = tag.getInt("standBreak");
@@ -185,6 +194,11 @@ public final class HordeState extends SavedData {
         tag.putInt("spec", spec);
         tag.putInt("specTier", specTier);
         tag.putInt("lastProductionDay", lastProductionDay);
+        tag.putInt("wallDamage", wallDamage);
+        tag.putInt("mission", mission);
+        tag.putInt("missionLeft", missionLeft);
+        tag.putInt("missionDeadline", missionDeadline);
+        tag.putInt("lastMissionDay", lastMissionDay);
         tag.putInt("standStartDay", standStartDay);
         tag.putInt("standPhase", standPhase);
         tag.putInt("standBreak", standBreak);

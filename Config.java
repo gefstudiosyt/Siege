@@ -33,6 +33,11 @@ public final class Config {
     public boolean events = true;
     /** Days to prepare between calling the Last Stand and the siege. */
     public int lastStandPrepDays = 3;
+    /** Armored, Regenerating, Toxic and Climbing horde mobs. */
+    public boolean mutations = true;
+    public boolean radioMissions = true;
+    /** Repairing broken base walls costs cobblestone. */
+    public boolean repairsCostMaterials = true;
     public boolean menuItem = true;
     /** Supply mode lets players keep items from these mods. */
     public java.util.List<String> supplyAllowedMods = new java.util.ArrayList<>(java.util.List.of("oritech"));

@@ -105,6 +105,10 @@ public final class NightSiege implements ModInitializer {
         ServerEntityEvents.ENTITY_UNLOAD.register(HordeManager::onUnload);
         ServerLivingEntityEvents.AFTER_DEATH.register(HordeManager::onDeath);
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            Mutations.onDeath(entity);
+            if (source.getEntity() instanceof ServerPlayer killer) Missions.onDeath(entity, killer);
+        });
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (entity instanceof ServerPlayer player) HordeManager.Stand.onPlayerDeath(player);
         });
         ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
@@ -174,7 +178,17 @@ public final class NightSiege implements ModInitializer {
                                 .then(Commands.literal("upgrade").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.upgrade(ctx.getSource().getPlayerOrException()))))
                                 .then(Commands.literal("repair").requires(NightSiege::mayControl).executes(ctx ->
-                                        reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getServer())))))
+                                        reply(ctx.getSource(), HordeManager.Base.repair(ctx.getSource().getPlayerOrException()))))
+                                .then(Commands.literal("barricade").requires(NightSiege::mayControl).executes(ctx ->
+                                        reply(ctx.getSource(), Siege.barricade(ctx.getSource().getPlayerOrException())))))
+                        .then(Commands.literal("radio").executes(ctx ->
+                                reply(ctx.getSource(), Missions.status(ctx.getSource().getServer()))))
+                        .then(Commands.literal("boss").requires(NightSiege::mayControl)
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                List.of("breacher", "mother"), builder))
+                                        .executes(ctx -> reply(ctx.getSource(), HordeManager.testBoss(
+                                                ctx.getSource().getServer(), StringArgumentType.getString(ctx, "name"))))))
                         .then(Commands.literal("laststand").requires(NightSiege::mayControl)
                                 .executes(ctx -> reply(ctx.getSource(),
                                         HordeManager.Stand.prepare(ctx.getSource().getServer())))
@@ -506,6 +520,9 @@ public final class NightSiege implements ModInitializer {
         items.setItem(25, named(Items.SMITHING_TABLE, "Specialization",
                 s.spec == 0 ? "Not chosen yet" : HordeManager.Base.SPECS[s.spec - 1] + " base",
                 "Military, Fortress or Industrial"));
+        items.setItem(18, named(Items.BELL, "Radio", Missions.status(player.server)));
+        items.setItem(19, named(Items.OAK_FENCE, "Build barricades", "A fence ring around your base",
+                s.supplyMode ? "Free in supply mode" : "Costs 64 planks"));
         items.setItem(22, named(Items.PAPER, "Help"));
         items.setItem(26, named(Items.NETHER_STAR, "The Last Stand",
                 s.standStartDay > 0 ? "Begins on day " + s.standStartDay : "The final siege",
@@ -535,6 +552,16 @@ public final class NightSiege implements ModInitializer {
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
                 case 25 -> openSpecs(p);
+                case 18 -> {
+                    p.closeContainer();
+                    p.sendSystemMessage(Component.literal("[Night Siege] " + Missions.status(p.server)));
+                }
+                case 19 -> {
+                    p.closeContainer();
+                    if (canChange(p)) {
+                        p.sendSystemMessage(Component.literal("[Night Siege] " + Siege.barricade(p)));
+                    }
+                }
                 case 26 -> {
                     p.closeContainer();
                     if (canChange(p)) {
@@ -565,7 +592,7 @@ public final class NightSiege implements ModInitializer {
                         case 13 -> HordeState.get(p.server).baseMode
                                 ? HordeManager.Base.disable(p.server) : HordeManager.Base.enable(p);
                         case 14 -> HordeManager.Base.upgrade(p);
-                        default -> HordeManager.Base.repair(p.server);
+                        default -> HordeManager.Base.repair(p);
                     };
                     p.sendSystemMessage(Component.literal("[Night Siege] " + result));
                 }
@@ -588,6 +615,7 @@ public final class NightSiege implements ModInitializer {
         }
         MinecraftServer server = source.getServer();
         HordeState s = HordeState.get(server);
+        if (name.equals("radio")) return reply(source, Missions.offer(server));
         if (name.equals("supply") || name.equals("settlement")) {
             ServerPlayer player = source.getPlayerOrException();
             boolean made = HordeManager.Events.spawnSite(server, s, player, name.equals("settlement"));
@@ -614,7 +642,10 @@ public final class NightSiege implements ModInitializer {
             "/horde base spec - Military, Fortress or Industrial (permanent)",
             "--- Testing (world owner or operator) ---",
             "/horde start <day>, stop, setday <day>, laststand now",
-            "/horde event <name> - assault, bloodmoon, siege, hunt, supply, settlement"};
+            "/horde boss <breacher or mother>",
+            "/horde event <name> - assault, bloodmoon, siege, hunt, blackout, migration,",
+            "  supply, settlement, radio",
+            "/horde radio - your mission  |  /horde base barricade"};
 
     private static int help(CommandSourceStack source) {
         for (String line : HELP) source.sendSuccess(() -> Component.literal(line), false);
