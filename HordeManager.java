@@ -1542,7 +1542,18 @@ public final class HordeManager {
     /** The lodestone placed with the base. If enemies wear it down, the horde is lost. */
     public static final class Core {
         static boolean active(HordeState s) {
-            return Config.get().baseCore && s.baseMode && s.baseLevel > 0;
+            return Config.get().baseCore && s.coreMode && s.baseMode && s.baseLevel > 0;
+        }
+
+        public static String toggle(MinecraftServer server) {
+            HordeState s = HordeState.get(server);
+            if (busy(server)) return "You cannot switch core mode during a horde.";
+            if (!Config.get().baseCore) return "Core mode is disabled in the config file.";
+            s.coreMode = !s.coreMode;
+            s.coreDamage = 0;
+            s.setDirty();
+            if (!s.coreMode) return "Core mode OFF.";
+            return "Core mode ON. With base mode on and a base placed, protect the lodestone or lose.";
         }
 
         static BlockPos pos(HordeState s) {

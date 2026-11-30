@@ -5,7 +5,10 @@
   "name": "Night Siege",
   "description": "A 100-day escalating horde survival challenge.",
   "environment": "*",
-  "entrypoints": { "main": ["dev.nightsiege.NightSiege"] },
+  "entrypoints": {
+    "main": ["dev.nightsiege.NightSiege"],
+    "client": ["dev.nightsiege.NightSiegeClient"]
+  },
   "mixins": ["nightsiege.mixins.json"],
   "depends": {
     "fabricloader": ">=0.16.0",

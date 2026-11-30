@@ -79,6 +79,8 @@ public final class HordeState extends SavedData {
     public int basePoints = 0;
     public long basePos = 0;
     public int skillPoints = 0;
+    /** In core mode, losing the base core loses the fight. */
+    public boolean coreMode = false;
     /** Base type: false is Normal, true is Oritech. */
     public boolean oritechBase = false;
     public int coreDamage = 0;
@@ -120,6 +122,7 @@ public final class HordeState extends SavedData {
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
+        s.coreMode = tag.getBoolean("coreMode");
         s.oritechBase = tag.getBoolean("oritechBase");
         s.coreDamage = tag.getInt("coreDamage");
         s.event = tag.getString("event");
@@ -165,6 +168,7 @@ public final class HordeState extends SavedData {
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
+        tag.putBoolean("coreMode", coreMode);
         tag.putBoolean("oritechBase", oritechBase);
         tag.putInt("coreDamage", coreDamage);
         tag.putString("event", event);

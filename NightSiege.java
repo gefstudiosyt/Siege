@@ -16,6 +16,12 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.network.codec.StreamCodec;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
@@ -41,9 +47,59 @@ import java.util.List;
 public final class NightSiege implements ModInitializer {
     public static final Logger LOGGER = LoggerFactory.getLogger("nightsiege");
 
+    /** Server to client: show the skill tree. */
+    public record OpenTree(int defense, int combat, int industry, int survival, int points, int baseLevel)
+            implements CustomPacketPayload {
+        public static final CustomPacketPayload.Type<OpenTree> TYPE =
+                new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_tree"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, OpenTree> CODEC = StreamCodec.of(
+                (buf, v) -> {
+                    buf.writeVarInt(v.defense);
+                    buf.writeVarInt(v.combat);
+                    buf.writeVarInt(v.industry);
+                    buf.writeVarInt(v.survival);
+                    buf.writeVarInt(v.points);
+                    buf.writeVarInt(v.baseLevel);
+                },
+                buf -> new OpenTree(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
+                        buf.readVarInt(), buf.readVarInt()));
+
+        @Override
+        public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Client to server: a skill was clicked. */
+    public record BuySkill(int branch, int tier) implements CustomPacketPayload {
+        public static final CustomPacketPayload.Type<BuySkill> TYPE =
+                new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "buy_skill"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, BuySkill> CODEC = StreamCodec.of(
+                (buf, v) -> {
+                    buf.writeVarInt(v.branch);
+                    buf.writeVarInt(v.tier);
+                },
+                buf -> new BuySkill(buf.readVarInt(), buf.readVarInt()));
+
+        @Override
+        public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     @Override
     public void onInitialize() {
         Config.load();
+        PayloadTypeRegistry.playS2C().register(OpenTree.TYPE, OpenTree.CODEC);
+        PayloadTypeRegistry.playC2S().register(BuySkill.TYPE, BuySkill.CODEC);
+        ServerPlayNetworking.registerGlobalReceiver(BuySkill.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            if (payload.branch() < 0 || payload.branch() > 3 || payload.tier() < 0 || payload.tier() > 3) return;
+            if (!canChange(player)) return;
+            player.sendSystemMessage(Component.literal("[Night Siege] "
+                    + HordeManager.Base.buySkill(player.server, payload.branch(), payload.tier())));
+            openSkills(player);
+        });
         ServerTickEvents.END_SERVER_TICK.register(HordeManager::tick);
         ServerEntityEvents.ENTITY_LOAD.register(HordeManager::onLoad);
         ServerEntityEvents.ENTITY_UNLOAD.register(HordeManager::onUnload);
@@ -290,6 +346,13 @@ public final class NightSiege implements ModInitializer {
     /** A tree: one branch per row, skills joined left to right by connectors. */
     private static int openSkills(ServerPlayer player) {
         HordeState s = HordeState.get(player.server);
+        // Players with the mod installed get the graphical tree; others get the chest version.
+        if (ServerPlayNetworking.canSend(player, OpenTree.TYPE)) {
+            if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+            ServerPlayNetworking.send(player, new OpenTree(s.skills[0], s.skills[1], s.skills[2], s.skills[3],
+                    s.skillPoints, s.baseLevel));
+            return 1;
+        }
         SimpleContainer items = new SimpleContainer(45);
         for (int b = 0; b < 4; b++) {
             items.setItem(b * 9, named(BRANCH_ICONS[b], HordeManager.Base.BRANCHES[b],
@@ -369,6 +432,9 @@ public final class NightSiege implements ModInitializer {
         items.setItem(15, named(Items.BRICKS, "Repair base"));
         items.setItem(16, named(Items.ENCHANTED_BOOK, "Skill tree"));
         items.setItem(22, named(Items.PAPER, "Help"));
+        items.setItem(24, named(s.coreMode ? Items.BEACON : Items.GLASS,
+                "Core mode: " + (s.coreMode ? "ON" : "OFF"),
+                "Enemies can destroy your base core", "Click to switch"));
         items.setItem(20, named(s.oritechBase ? Items.REDSTONE_BLOCK : Items.OAK_PLANKS,
                 "Base type: " + (s.oritechBase ? "Oritech" : "Normal"),
                 s.oritechBase ? "Upgrades use Oritech materials" : "Upgrades use vanilla materials",
@@ -390,6 +456,12 @@ public final class NightSiege implements ModInitializer {
                 case 10 -> openMenu(p, false);
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
+                case 24 -> {
+                    if (canChange(p)) {
+                        p.sendSystemMessage(Component.literal("[Night Siege] " + HordeManager.Core.toggle(p.server)));
+                    }
+                    openHub(p);
+                }
                 case 20 -> {
                     if (canChange(p)) {
                         p.sendSystemMessage(Component.literal("[Night Siege] " + HordeManager.Base.toggleType(p.server)));
@@ -445,7 +517,7 @@ public final class NightSiege implements ModInitializer {
     private static final String[] HELP = {
             "--- Night Siege guide ---",
             "A horde comes every second night. Beat all its waves to win.",
-            "In base mode, protect the lodestone core or you lose your base points.",
+            "Core mode (in the menu): protect the lodestone core or lose your base points.",
             "/horde menu - difficulty and supply-only mode",
             "/horde status - current day and enemies left",
             "--- Base mode ---",
