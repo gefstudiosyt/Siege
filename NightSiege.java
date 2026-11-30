@@ -57,10 +57,12 @@ public final class NightSiege implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> handler.getPlayer().sendSystemMessage(
                 Component.literal("[Night Siege] Difficulty: " + (HordeState.get(server).baseMode
                         ? HordeState.get(server).baseDifficulty : HordeState.get(server).difficulty).label
-                        + ". Type /horde menu to change it.")));
+                        + ". Type /horde help for the guide.")));
 
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
                 Commands.literal("horde")
+                        .executes(ctx -> help(ctx.getSource()))
+                        .then(Commands.literal("help").executes(ctx -> help(ctx.getSource())))
                         .then(Commands.literal("base")
                                 .executes(ctx -> reply(ctx.getSource(), HordeManager.Base.info(ctx.getSource().getServer())))
                                 .then(Commands.literal("menu").executes(ctx ->
@@ -320,6 +322,26 @@ public final class NightSiege implements ModInitializer {
         s.event = name;
         HordeManager.start(server, Math.max(2, HordeManager.currentDay(server)));
         return reply(source, "Started event: " + name);
+    }
+
+    private static final String[] HELP = {
+            "--- Night Siege guide ---",
+            "A horde comes every second night. Beat all its waves to win.",
+            "/horde menu - difficulty and supply-only mode",
+            "/horde status - current day and enemies left",
+            "--- Base mode ---",
+            "1. /horde base menu - pick a base difficulty",
+            "2. /horde base place - place your base where you stand",
+            "/horde base - points and what the next form needs",
+            "/horde base upgrade - evolve  |  /horde base skills - skill tree",
+            "/horde base repair - fix walls  |  /horde base on or off",
+            "--- Testing (world owner or operator) ---",
+            "/horde start <day>, stop, setday <day>",
+            "/horde event <name> - assault, bloodmoon, siege, hunt, supply, settlement"};
+
+    private static int help(CommandSourceStack source) {
+        for (String line : HELP) source.sendSuccess(() -> Component.literal(line), false);
+        return 1;
     }
 
     private static int reply(CommandSourceStack source, String message) {
