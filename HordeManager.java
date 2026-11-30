@@ -1,5 +1,6 @@
 package dev.nightsiege;
 
+import net.minecraft.core.particles.ParticleTypes;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -555,17 +556,24 @@ public final class HordeManager {
             mob.getNavigation().moveTo(goal.x, goal.y, goal.z, 1.0);
         }
         if (v == null) return;
+        // Iron Wall: near the base, breakers only get through every fourth second.
+        boolean held = Base.has(s, 2, 1) && h.seconds % 4 != 0
+                && mob.position().distanceTo(Vec3.atBottomCenterOf(BlockPos.of(s.basePos))) <= 18;
         switch (v) {
             case BRUTE -> {
-                if (h.seconds % 3 == 0) breakWalls(level, mob, goal, 2.5f, 2);
+                if (!held && h.seconds % 3 == 0) breakWalls(level, mob, goal, 2.5f, 2);
             }
-            case DEMOLISHER -> breakWalls(level, mob, goal, 4f, 2);
+            case DEMOLISHER -> {
+                if (!held) breakWalls(level, mob, goal, 4f, 2);
+            }
             case HUNTER -> {
                 if (!target.isCreative()) mob.setTarget(target);
                 mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 40, 0, false, false));
-                breakWalls(level, mob, goal, 4f, 2);
+                if (!held) breakWalls(level, mob, goal, 4f, 2);
             }
-            case SIEGE_TITAN -> breakWalls(level, mob, goal, 4f, 5);
+            case SIEGE_TITAN -> {
+                if (!held) breakWalls(level, mob, goal, 4f, 5);
+            }
             case SCREAMER -> {
                 // At most three calls for help per Screamer.
                 long calls = mob.getTags().stream().filter(t -> t.startsWith("nightsiege_call")).count();
@@ -960,11 +968,60 @@ public final class HordeManager {
                 {"Bread after a wave", "Regeneration near your base",
                         "Extra hearts near your base", "Golden apples after a wave"}};
 
+        public static final String[] SPECS = {"Military", "Fortress", "Industrial"};
+        public static final String[][] SPEC_NAMES = {
+                {"Armory", "Turrets", "Army"},
+                {"Iron Wall", "Traps", "Last Bastion"},
+                {"Production", "Engineering", "Factory"}};
+        public static final String[][] SPEC_TEXT = {
+                {"Arrows and iron after each wave", "Turrets shoot two enemies near your base",
+                        "Three soldier golems join the fight"},
+                {"Walls break slower, core has +100 health", "Enemies near your base are slowed",
+                        "Core takes half damage and heals"},
+                {"Iron, gold and coal after each wave", "Haste at home, upgrades need 25% less",
+                        "Free supplies once a day at your base"}};
+
+        /** True if the base follows the specialization (1-3) and has at least that many of its skills. */
+        static boolean has(HordeState s, int spec, int tier) {
+            return s.baseMode && s.baseLevel > 0 && s.spec == spec && s.specTier >= tier;
+        }
+
+        /** Picks a specialization (spec 1-3). The choice is permanent. */
+        public static String chooseSpec(MinecraftServer server, int spec) {
+            HordeState s = HordeState.get(server);
+            if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
+            if (busy(server)) return "You cannot choose during a horde.";
+            if (s.spec != 0) return "Your base is already " + SPECS[s.spec - 1] + ". The choice is permanent.";
+            if (s.baseLevel < 2) return "Your base must be an " + FORMS[1] + " first.";
+            s.spec = spec;
+            s.setDirty();
+            return "Your base is now a " + SPECS[spec - 1] + " base!";
+        }
+
+        /** Buys the given skill (0-2) of the chosen specialization. */
+        public static String buySpecSkill(MinecraftServer server, int spec, int tier) {
+            HordeState s = HordeState.get(server);
+            if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
+            if (busy(server)) return "You cannot learn skills during a horde.";
+            if (s.spec == 0) return "Choose a specialization first.";
+            if (s.spec != spec) return "That skill belongs to another specialization.";
+            if (s.specTier > tier) return "You already have that skill.";
+            if (s.specTier < tier) return "Unlock the skill before it first.";
+            if (s.baseLevel < tier + 2) return "Your base must be a " + FORMS[tier + 1] + " first.";
+            int price = tier + 2;
+            if (s.skillPoints < price) return "You need " + price + " skill points. You have " + s.skillPoints + ".";
+            s.skillPoints -= price;
+            s.specTier++;
+            s.setDirty();
+            return "Learned " + SPEC_NAMES[spec - 1][tier] + "!";
+        }
+
         public static String info(MinecraftServer server) {
             HordeState s = HordeState.get(server);
             String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/" + maxLevel(s) + ")";
             String text = (s.oritechBase ? "Oritech base. " : "Normal base. ") + "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
                     + ", base: " + form + ", base points: " + s.basePoints + ", skill points: " + s.skillPoints;
+            if (s.spec != 0) text += ", " + SPECS[s.spec - 1] + " base";
             if (s.baseLevel > 0 && s.baseLevel < maxLevel(s)) {
                 text += ", next form costs " + cost(s) + " points";
                 if (needsMaterials(s)) text += " and " + describe(s);
@@ -1057,6 +1114,15 @@ public final class HordeManager {
 
         /** Materials for the next form, multiplied by 1 (Easy) to 4 (Nightmare). */
         private static List<Material> materials(HordeState s) {
+            List<Material> list = fullMaterials(s);
+            // Industrial Engineering: a quarter off.
+            if (s.spec != 3 || s.specTier < 2) return list;
+            return list.stream()
+                    .map(m -> new Material(m.item(), (m.count() * 3 + 3) / 4, m.name()))
+                    .toList();
+        }
+
+        private static List<Material> fullMaterials(HordeState s) {
             if (s.oritechBase) {
                 List<Material> list = oritechMaterials(s);
                 // Falls back to vanilla costs if Oritech has been removed.
@@ -1248,6 +1314,15 @@ public final class HordeManager {
                 if (industry >= 4) giveModded(p, "oritech:steel_ingot", 4, marked);
                 if (survival >= 1) Supply.give(p, Items.BREAD, 8, marked);
                 if (survival >= 4) Supply.give(p, Items.GOLDEN_APPLE, 2, marked);
+                if (has(s, 1, 1)) {
+                    Supply.give(p, Items.ARROW, 48, marked);
+                    Supply.give(p, Items.IRON_INGOT, 4, marked);
+                }
+                if (has(s, 3, 1)) {
+                    Supply.give(p, Items.IRON_INGOT, 8, marked);
+                    Supply.give(p, Items.GOLD_INGOT, 4, marked);
+                    Supply.give(p, Items.COAL, 16, marked);
+                }
             }
             BlockPos origin = BlockPos.of(s.basePos);
             if (industry >= 2 && server.overworld().hasChunkAt(origin)) {
@@ -1276,7 +1351,9 @@ public final class HordeManager {
                 if (home && survival >= 3) effect(p, MobEffects.HEALTH_BOOST, 1);
                 if (fighting && combat >= 1) effect(p, MobEffects.DAMAGE_BOOST, combat >= 4 ? 1 : 0);
                 if (fighting && combat >= 2) effect(p, MobEffects.MOVEMENT_SPEED, 0);
+                if (home && has(s, 3, 2)) effect(p, MobEffects.DIG_SPEED, 0);
             }
+            if (has(s, 3, 3)) produce(server, s, players, center);
             if (!fighting || !level.hasChunkAt(origin)) return;
 
             List<Mob> enemies = level.getEntitiesOfClass(Mob.class, new AABB(origin).inflate(32),
@@ -1290,19 +1367,60 @@ public final class HordeManager {
             }
             if (defense >= 4 && nearest != null) nearest.hurt(level.damageSources().magic(), 6f);
 
-            if (combat >= 3 && !enemies.isEmpty()) {
-                int guards = level.getEntitiesOfClass(IronGolem.class, new AABB(origin).inflate(48),
-                        g -> g.isAlive() && g.getTags().contains("nightsiege_guard")).size();
-                if (guards < 2) {
-                    IronGolem golem = EntityType.IRON_GOLEM.create(level);
-                    if (golem != null) {
-                        golem.moveTo(origin.getX() + 2.5, origin.getY(), origin.getZ() + 0.5, 0f, 0f);
-                        golem.setPlayerCreated(true);
-                        golem.addTag("nightsiege_guard");
-                        if (level.noCollision(golem)) level.addFreshEntity(golem);
+            if (has(s, 2, 2)) {
+                for (Mob m : enemies) {
+                    if (m.position().distanceTo(center) <= 14) {
+                        m.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 40, 1, false, false));
                     }
                 }
             }
+            if (has(s, 1, 2)) {
+                List<Mob> targets = enemies.stream()
+                        .filter(m -> m.isAlive() && m.position().distanceTo(center) <= 24)
+                        .sorted(Comparator.comparingDouble((Mob m) -> m.position().distanceToSqr(center)))
+                        .limit(2)
+                        .toList();
+                for (Mob m : targets) {
+                    m.hurt(level.damageSources().magic(), 4f);
+                    level.sendParticles(ParticleTypes.CRIT, m.getX(), m.getY(0.5), m.getZ(), 12, 0.3, 0.4, 0.3, 0.1);
+                }
+                if (!targets.isEmpty()) {
+                    level.playSound(null, origin, SoundEvents.ARROW_SHOOT, SoundSource.BLOCKS, 1.5f, 0.8f);
+                }
+            }
+
+            if (combat >= 3 && !enemies.isEmpty()) golems(level, origin, "nightsiege_guard", 2, 2.5);
+            if (has(s, 1, 3) && !enemies.isEmpty()) golems(level, origin, "nightsiege_soldier", 3, -1.5);
+        }
+
+        /** Adds one golem per call until the base has the wanted number with this tag. */
+        private static void golems(ServerLevel level, BlockPos origin, String tag, int wanted, double offset) {
+            int present = level.getEntitiesOfClass(IronGolem.class, new AABB(origin).inflate(48),
+                    g -> g.isAlive() && g.getTags().contains(tag)).size();
+            if (present >= wanted) return;
+            IronGolem golem = EntityType.IRON_GOLEM.create(level);
+            if (golem == null) return;
+            golem.moveTo(origin.getX() + offset, origin.getY(), origin.getZ() + 0.5, 0f, 0f);
+            golem.setPlayerCreated(true);
+            golem.addTag(tag);
+            if (level.noCollision(golem)) level.addFreshEntity(golem);
+        }
+
+        /** Industrial Factory: once a day, players at home collect what the base made. */
+        private static void produce(MinecraftServer server, HordeState s, List<ServerPlayer> players, Vec3 center) {
+            int day = currentDay(server);
+            if (day <= s.lastProductionDay) return;
+            List<ServerPlayer> home = players.stream().filter(p -> p.position().distanceTo(center) <= 24).toList();
+            if (home.isEmpty()) return;
+            s.lastProductionDay = day;
+            s.setDirty();
+            for (ServerPlayer p : home) {
+                Supply.give(p, Items.IRON_INGOT, 8, s.supplyMode);
+                Supply.give(p, Items.DIAMOND, 1, s.supplyMode);
+                Supply.give(p, Items.ARROW, 16, s.supplyMode);
+                Supply.give(p, Items.BREAD, 4, s.supplyMode);
+            }
+            announce(home, "Your factory delivered today's supplies.");
         }
 
         private static void effect(ServerPlayer p, Holder<MobEffect> type, int amplifier) {
@@ -1581,7 +1699,8 @@ public final class HordeManager {
         }
 
         public static int maxHealth(HordeState s) {
-            return 100 + 50 * Math.max(0, s.baseLevel - 1) + 25 * s.skills[0];
+            return 100 + 50 * Math.max(0, s.baseLevel - 1) + 25 * s.skills[0]
+                    + (Base.has(s, 2, 1) ? 100 : 0);
         }
 
         static void restore(ServerLevel level, HordeState s) {
@@ -1601,8 +1720,17 @@ public final class HordeManager {
                     mob -> mob.isAlive() && mob.getTags().contains(TAG))) {
                 damage += Variant.of(m) == Variant.SIEGE_TITAN ? 5 : 1;
             }
-            if (damage == 0) return;
-            s.coreDamage += Math.min(10, damage);
+            if (damage == 0) {
+                if (Base.has(s, 2, 3) && s.coreDamage > 0) {
+                    s.coreDamage--;
+                    s.setDirty();
+                }
+                return;
+            }
+            damage = Math.min(10, damage);
+            // Last Bastion halves it, rounding up.
+            if (Base.has(s, 2, 3)) damage = (damage + 1) / 2;
+            s.coreDamage += damage;
             s.setDirty();
 
             int left = maxHealth(s) - s.coreDamage;
@@ -1764,7 +1892,7 @@ public final class HordeManager {
 
         static void finish(MinecraftServer server, HordeState s, String reason) {
             int cleared = s.standPhase - 1;
-            int skills = s.skills[0] + s.skills[1] + s.skills[2] + s.skills[3];
+            int skills = s.skills[0] + s.skills[1] + s.skills[2] + s.skills[3] + s.specTier;
             int coreLeft = Math.max(0, Core.maxHealth(s) - s.coreDamage);
             double multiplier = (s.baseMode ? s.baseDifficulty : s.difficulty).count;
             int score = (int) ((cleared * 1000 + s.standKills * 10 + s.standSeconds + s.baseLevel * 500

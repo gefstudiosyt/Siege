@@ -165,6 +165,8 @@ public final class NightSiege implements ModInitializer {
                                 }))
                                 .then(Commands.literal("place").requires(NightSiege::mayControl).executes(ctx ->
                                         reply(ctx.getSource(), HordeManager.Base.place(ctx.getSource().getPlayerOrException()))))
+                                .then(Commands.literal("spec").executes(ctx ->
+                                        openSpecs(ctx.getSource().getPlayerOrException())))
                                 .then(Commands.literal("skills").executes(ctx ->
                                         openSkills(ctx.getSource().getPlayerOrException())))
                                 .then(Commands.literal("off").requires(NightSiege::mayControl).executes(ctx ->
@@ -422,6 +424,68 @@ public final class NightSiege implements ModInitializer {
         }
     }
 
+    private static final Item[] SPEC_ICONS = {Items.CROSSBOW, Items.OBSIDIAN, Items.PISTON};
+
+    /** One row per specialization: the choice on the left, then its three skills. */
+    private static int openSpecs(ServerPlayer player) {
+        HordeState s = HordeState.get(player.server);
+        SimpleContainer items = new SimpleContainer(36);
+        for (int r = 0; r < 3; r++) {
+            boolean chosen = s.spec == r + 1;
+            items.setItem(r * 9, named(SPEC_ICONS[r], HordeManager.Base.SPECS[r] + " base",
+                    chosen ? "Chosen" : s.spec == 0 ? "Click to choose (permanent)" : "Locked out",
+                    "Needs base form 2", "Skill points: " + s.skillPoints));
+            for (int t = 0; t < 3; t++) {
+                boolean owned = chosen && s.specTier > t;
+                boolean next = chosen && s.specTier == t;
+                boolean closed = s.spec != 0 && !chosen;
+                Item link = owned ? Items.LIME_STAINED_GLASS_PANE
+                        : next ? Items.YELLOW_STAINED_GLASS_PANE
+                        : closed ? Items.RED_STAINED_GLASS_PANE : Items.GRAY_STAINED_GLASS_PANE;
+                items.setItem(r * 9 + 1 + t * 2, named(link, " "));
+                Item icon = owned ? Items.ENCHANTED_BOOK : closed ? Items.BARRIER : Items.BOOK;
+                items.setItem(r * 9 + 2 + t * 2, named(icon, HordeManager.Base.SPEC_NAMES[r][t],
+                        HordeManager.Base.SPEC_TEXT[r][t],
+                        owned ? "Learned" : "Cost: " + (t + 2) + ", needs base form " + (t + 2)));
+            }
+        }
+        items.setItem(31, named(Items.ARROW, "Back"));
+        player.openMenu(new SimpleMenuProvider(
+                (id, inventory, p) -> new SpecMenu(id, inventory, items), Component.literal("Specialization")));
+        return 1;
+    }
+
+    private static final class SpecMenu extends ChestMenu {
+        SpecMenu(int id, Inventory inventory, SimpleContainer items) {
+            super(MenuType.GENERIC_9x4, id, inventory, items, 4);
+        }
+
+        @Override
+        public void clicked(int slot, int button, ClickType type, Player player) {
+            sendAllDataToRemote();
+            if (!(player instanceof ServerPlayer p) || slot < 0) return;
+            if (slot == 31) {
+                openHub(p);
+                return;
+            }
+            int row = slot / 9, column = slot % 9;
+            // Column 0 chooses; columns 2, 4 and 6 are skills.
+            if (row > 2 || column > 6 || column % 2 != 0) return;
+            p.closeContainer();
+            if (!canChange(p)) return;
+            String result = column == 0
+                    ? HordeManager.Base.chooseSpec(p.server, row + 1)
+                    : HordeManager.Base.buySpecSkill(p.server, row + 1, column / 2 - 1);
+            p.sendSystemMessage(Component.literal("[Night Siege] " + result));
+            openSpecs(p);
+        }
+
+        @Override
+        public ItemStack quickMoveStack(Player player, int slot) {
+            return ItemStack.EMPTY;
+        }
+    }
+
     /** The main menu: everything a player needs without typing commands. */
     private static void openHub(ServerPlayer player) {
         HordeState s = HordeState.get(player.server);
@@ -439,6 +503,9 @@ public final class NightSiege implements ModInitializer {
         items.setItem(14, named(Items.ANVIL, "Evolve base", HordeManager.Base.info(player.server)));
         items.setItem(15, named(Items.BRICKS, "Repair base"));
         items.setItem(16, named(Items.ENCHANTED_BOOK, "Skill tree"));
+        items.setItem(25, named(Items.SMITHING_TABLE, "Specialization",
+                s.spec == 0 ? "Not chosen yet" : HordeManager.Base.SPECS[s.spec - 1] + " base",
+                "Military, Fortress or Industrial"));
         items.setItem(22, named(Items.PAPER, "Help"));
         items.setItem(26, named(Items.NETHER_STAR, "The Last Stand",
                 s.standStartDay > 0 ? "Begins on day " + s.standStartDay : "The final siege",
@@ -467,6 +534,7 @@ public final class NightSiege implements ModInitializer {
                 case 10 -> openMenu(p, false);
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
+                case 25 -> openSpecs(p);
                 case 26 -> {
                     p.closeContainer();
                     if (canChange(p)) {
@@ -543,6 +611,7 @@ public final class NightSiege implements ModInitializer {
             "/horde base - points and what the next form needs",
             "/horde base upgrade - evolve  |  /horde base skills - skill tree",
             "/horde base repair - fix walls  |  /horde base on or off",
+            "/horde base spec - Military, Fortress or Industrial (permanent)",
             "--- Testing (world owner or operator) ---",
             "/horde start <day>, stop, setday <day>, laststand now",
             "/horde event <name> - assault, bloodmoon, siege, hunt, supply, settlement"};

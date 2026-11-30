@@ -79,6 +79,8 @@ public final class HordeState extends SavedData {
     public int basePoints = 0;
     public long basePos = 0;
     public int skillPoints = 0;
+    /** Base specialization (0 = none, 1 Military, 2 Fortress, 3 Industrial) and its unlocked skills. */
+    public int spec, specTier, lastProductionDay;
     /** Last Stand: the day it begins (0 = not called) and the running phase (0 = none, 1 to 6). */
     public int standStartDay, standPhase, standBreak, standSeconds, standKills, swarmRound, standBest;
     /** In core mode, losing the base core loses the fight. */
@@ -124,6 +126,9 @@ public final class HordeState extends SavedData {
         s.basePoints = tag.getInt("basePoints");
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
+        s.spec = tag.getInt("spec");
+        s.specTier = tag.getInt("specTier");
+        s.lastProductionDay = tag.getInt("lastProductionDay");
         s.standStartDay = tag.getInt("standStartDay");
         s.standPhase = tag.getInt("standPhase");
         s.standBreak = tag.getInt("standBreak");
@@ -177,6 +182,9 @@ public final class HordeState extends SavedData {
         tag.putInt("basePoints", basePoints);
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
+        tag.putInt("spec", spec);
+        tag.putInt("specTier", specTier);
+        tag.putInt("lastProductionDay", lastProductionDay);
         tag.putInt("standStartDay", standStartDay);
         tag.putInt("standPhase", standPhase);
         tag.putInt("standBreak", standBreak);
