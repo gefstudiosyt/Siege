@@ -25,7 +25,7 @@ public final class NightSiegeClient implements ClientModInitializer {
     /** Every command as a button, in four tabs. Buttons simply run the command. */
     private static final class MenuScreen extends Screen {
         private static final int WIDTH = 318, HEIGHT = 232;
-        private static final String[] TABS = {"Game", "Base", "Apocalypse", "Rooms", "Testing"};
+        private static final String[] TABS = {"Game", "Base", "Apoc", "Rooms", "Infect", "Test"};
         private static int tab;
         private static int testDay;
         private final NightSiege.OpenMenu data;
@@ -58,7 +58,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                 Button button = Button.builder(Component.literal(TABS[i]), b -> {
                     tab = index;
                     rebuildWidgets();
-                }).bounds(left() + 4 + i * 62, top() + 20, 60, 18).build();
+                }).bounds(left() + 4 + i * 52, top() + 20, 50, 18).build();
                 button.active = tab != i;
                 addRenderableWidget(button);
             }
@@ -116,6 +116,17 @@ public final class NightSiegeClient implements ClientModInitializer {
                         String label = rooms[i].label.replace(" Room", "") + (built ? " \u2714" : "");
                         // The button closes the menu so the result can be seen.
                         leave(label, "horde room " + rooms[i].id());
+                    }
+                }
+                case 4 -> {
+                    leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
+                    leave("Plant heart", "horde heart");
+                    leave("Summon minion", "horde overlord summon");
+                    leave("Rally minions", "horde overlord rally");
+                    leave("Surge (15)", "horde overlord surge");
+                    leave("Tendril (10)", "horde overlord tendril");
+                    for (String name : new String[]{"spread", "fortitude", "brood", "corruption", "thorns"}) {
+                        stay("Up: " + name, "horde overlord upgrade " + name);
                     }
                 }
                 default -> {
@@ -190,7 +201,7 @@ public final class NightSiegeClient implements ClientModInitializer {
             super.render(g, mouseX, mouseY, delta);
             g.drawString(font, "NIGHT SIEGE", left() + 8, top() + 6, 0xFFF2D67A);
             // The testing tab is full of buttons, so it has no status text.
-            if (tab == 4) return;
+            if (tab == 5) return;
             int y = top() + (tab == 1 ? 164 : 124);
             String text = data.info();
             if (tab == 3) {

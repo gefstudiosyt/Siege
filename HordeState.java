@@ -90,6 +90,8 @@ public final class HordeState extends SavedData {
     public final long[] hearts = new long[8];
     public final int[] heartHealth = new int[8], heartRadius = new int[8];
     public int infected, essence, infectionStage;
+    /** Infection upgrades: spread, fortitude, brood, corruption, thorns. */
+    public final int[] overlord = new int[5];
     public final List<Long> corpses = new ArrayList<>();
     /** The Nemesis; rank 0 means there is none. */
     public String nemesisName = "";
@@ -166,6 +168,8 @@ public final class HordeState extends SavedData {
         s.infected = tag.getInt("infected");
         s.essence = tag.getInt("essence");
         s.infectionStage = tag.getInt("infectionStage");
+        int[] savedOverlord = tag.getIntArray("overlord");
+        System.arraycopy(savedOverlord, 0, s.overlord, 0, Math.min(savedOverlord.length, s.overlord.length));
         for (long corpse : tag.getLongArray("corpses")) s.corpses.add(corpse);
         s.nemesisName = tag.getString("nemesisName");
         s.nemesisRank = tag.getInt("nemesisRank");
@@ -252,6 +256,7 @@ public final class HordeState extends SavedData {
         tag.putInt("infected", infected);
         tag.putInt("essence", essence);
         tag.putInt("infectionStage", infectionStage);
+        tag.putIntArray("overlord", overlord.clone());
         tag.putLongArray("corpses", corpses.stream().mapToLong(Long::longValue).toArray());
         tag.putString("nemesisName", nemesisName);
         tag.putInt("nemesisRank", nemesisRank);

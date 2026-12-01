@@ -4,6 +4,11 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
+import net.minecraft.core.Holder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
@@ -50,6 +55,10 @@ import java.util.List;
 public final class Infection {
     private static final String MUTATED = "nightsiege_resist";
     private static final String SPAWNED = "nightsiege_defender";
+    private static final String MINION = "nightsiege_minion";
+    private static final String PURIFIER = "nightsiege_purifier";
+    private static final String[] UPGRADES = {"spread", "fortitude", "brood", "corruption", "thorns"};
+    private static final int MAX_UPGRADE = 3;
     private static final int MAX_HEARTS = 8;
     private static final int HEART_HEALTH = 200;
     private static final int HEART_COST = 25;
@@ -84,9 +93,12 @@ public final class Infection {
             int index = heartIndex(s, hit.getBlockPos());
             if (!s.infection || index < 0) return InteractionResult.PASS;
             p.displayClientMessage(Component.literal("Infection Heart: " + s.heartHealth[index] + "/"
-                    + HEART_HEALTH), true);
+                    + heartHealth(s)), true);
             return InteractionResult.SUCCESS;
         });
+        ServerLivingEntityEvents.ALLOW_DAMAGE.register((entity, source, amount) ->
+                !(entity instanceof ServerPlayer && source.getEntity() != null
+                        && source.getEntity().getTags().contains(MINION)));
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             MinecraftServer server = entity.getServer();
             if (server == null) return;
@@ -97,10 +109,14 @@ public final class Infection {
                 s.infected = Math.max(0, s.infected - goal() / 20);
                 s.setDirty();
                 broadcast(server, "You fell. The world pushes the infection back.");
-            } else if (entity.getTags().contains(MUTATED) && source.getEntity() instanceof ServerPlayer killer) {
+            } else if (entity.getTags().contains(MUTATED) && source.getEntity() != null
+                    && (source.getEntity() instanceof ServerPlayer
+                    || source.getEntity().getTags().contains(MINION))) {
                 s.essence += entity.getMaxHealth() >= 150 ? 10 : 1;
                 s.setDirty();
-                killer.displayClientMessage(Component.literal("Essence: " + s.essence), true);
+                if (source.getEntity() instanceof ServerPlayer killer) {
+                    killer.displayClientMessage(Component.literal("Essence: " + s.essence), true);
+                }
             }
         });
     }
@@ -111,6 +127,207 @@ public final class Infection {
 
     static int percent(HordeState s) {
         return (int) Math.min(100, s.infected * 100L / goal());
+    }
+
+    private static int heartHealth(HordeState s) {
+        return HEART_HEALTH + 100 * s.overlord[1];
+    }
+
+    static String upgradeStatus(HordeState s) {
+        StringBuilder text = new StringBuilder("Upgrades:");
+        for (int i = 0; i < UPGRADES.length; i++) {
+            text.append(' ').append(UPGRADES[i]).append(' ').append(s.overlord[i]).append('/').append(MAX_UPGRADE);
+            if (s.overlord[i] < MAX_UPGRADE) text.append(" (").append(15 * (s.overlord[i] + 1)).append(')');
+        }
+        return text.toString();
+    }
+
+    public static String upgrade(MinecraftServer server, String name) {
+        HordeState s = HordeState.get(server);
+        if (!s.infection) return "Turn on Infection mode first.";
+        int i = java.util.Arrays.asList(UPGRADES).indexOf(name);
+        if (i < 0) return "Upgrades: " + String.join(", ", UPGRADES);
+        if (s.overlord[i] >= MAX_UPGRADE) return "That upgrade is already at its highest.";
+        int cost = 15 * (s.overlord[i] + 1);
+        if (s.essence < cost) return "You need " + cost + " essence. You have " + s.essence + ".";
+        s.essence -= cost;
+        s.overlord[i]++;
+        if (i == 1) {
+            for (int h = 0; h < s.hearts.length; h++) if (s.hearts[h] != 0) s.heartHealth[h] = heartHealth(s);
+        }
+        s.setDirty();
+        String effect = switch (i) {
+            case 0 -> "The infection spreads faster and farther.";
+            case 1 -> "Hearts are tougher and slowly heal.";
+            case 2 -> "More and stronger minions.";
+            case 3 -> "You grow stronger on infected ground.";
+            default -> "Hearts burn whatever attacks them.";
+        };
+        return name + " is now level " + s.overlord[i] + ". " + effect;
+    }
+
+    /** Active powers: summon, rally, surge, tendril. */
+    public static String command(ServerPlayer player, String power) {
+        HordeState s = HordeState.get(player.server);
+        if (!s.infection) return "Turn on Infection mode first.";
+        ServerLevel level = player.server.overworld();
+        if (player.serverLevel() != level) return "Your power only works in the Overworld.";
+        if (heartCount(s) == 0) return "Plant a heart first.";
+        return switch (power) {
+            case "summon" -> summon(level, s, player);
+            case "rally" -> {
+                List<Mob> minions = minions(level, player);
+                for (Mob m : minions) m.teleportTo(player.getX(), player.getY(), player.getZ());
+                yield minions.size() + " minions rallied to you.";
+            }
+            case "surge" -> {
+                if (s.essence < 15) yield "A surge costs 15 essence.";
+                s.essence -= 15;
+                int radius = 9 + 3 * s.overlord[0];
+                for (int dx = -radius; dx <= radius; dx++) {
+                    for (int dz = -radius; dz <= radius; dz++) {
+                        if (dx * dx + dz * dz <= radius * radius) {
+                            claim(level, s, player.getBlockX() + dx, player.getBlockZ() + dz);
+                        }
+                    }
+                }
+                s.setDirty();
+                level.playSound(null, player.blockPosition(), SoundEvents.WARDEN_ROAR, SoundSource.PLAYERS, 1f, 0.6f);
+                yield "The ground erupts with infection.";
+            }
+            case "tendril" -> {
+                if (s.essence < 10) yield "A tendril costs 10 essence.";
+                s.essence -= 10;
+                int length = 32 + 16 * s.overlord[0];
+                net.minecraft.core.Direction facing = player.getDirection();
+                for (int step = 1; step <= length; step++) {
+                    for (int side = -1; side <= 1; side++) {
+                        BlockPos pos = player.blockPosition().relative(facing, step)
+                                .relative(facing.getClockWise(), side);
+                        claim(level, s, pos.getX(), pos.getZ());
+                    }
+                }
+                s.setDirty();
+                yield "A tendril of infection shoots " + length + " blocks ahead.";
+            }
+            default -> "Powers: summon, rally, surge, tendril";
+        };
+    }
+
+    private static void claim(ServerLevel level, HordeState s, int x, int z) {
+        if (level.hasChunkAt(new BlockPos(x, 0, z)) && corrupt(level, x, z)) s.infected++;
+    }
+
+    private static List<Mob> minions(ServerLevel level, ServerPlayer player) {
+        return level.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(128),
+                m -> m.isAlive() && m.getTags().contains(MINION));
+    }
+
+    private static String summon(ServerLevel level, HordeState s, ServerPlayer player) {
+        int brood = s.overlord[2];
+        int limit = 3 + 3 * brood;
+        if (minions(level, player).size() >= limit) return "You can only control " + limit + " minions.";
+        if (s.essence < 5) return "A minion costs 5 essence.";
+        int pick = level.getRandom().nextInt(Math.min(brood, 2) + 1);
+        EntityType<? extends Mob> type = pick == 0 ? EntityType.ZOMBIFIED_PIGLIN
+                : pick == 1 ? EntityType.WITHER_SKELETON : EntityType.BLAZE;
+        Mob mob = type.create(level);
+        if (mob == null) return "The minion could not form.";
+        mob.moveTo(player.getX(), player.getY(), player.getZ(), player.getYRot(), 0f);
+        mob.finalizeSpawn(level, level.getCurrentDifficultyAt(mob.blockPosition()), MobSpawnType.EVENT, null);
+        mob.addTag(MINION);
+        multiply(mob, Attributes.MAX_HEALTH, 1.5 + brood);
+        multiply(mob, Attributes.ATTACK_DAMAGE, 1.5 + 0.5 * brood);
+        mob.setHealth(mob.getMaxHealth());
+        if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
+        mob.setCustomName(Component.literal("Infected Servant"));
+        mob.setPersistenceRequired();
+        level.addFreshEntity(mob);
+        s.essence -= 5;
+        s.setDirty();
+        return "A servant rises.";
+    }
+
+    /** Minions hunt defenders and otherwise stay close to their master. */
+    private static void lead(ServerLevel level, List<ServerPlayer> players) {
+        for (ServerPlayer player : players) {
+            for (Mob minion : minions(level, player)) {
+                if (minion.getTarget() instanceof ServerPlayer) minion.setTarget(null);
+                Mob enemy = null;
+                for (Mob m : level.getEntitiesOfClass(Mob.class, minion.getBoundingBox().inflate(16),
+                        other -> other.isAlive() && other.getTags().contains(MUTATED))) {
+                    if (enemy == null || minion.distanceToSqr(m) < minion.distanceToSqr(enemy)) enemy = m;
+                }
+                if (enemy != null) {
+                    minion.setTarget(enemy);
+                    // Defenders fight back.
+                    if (enemy.getTarget() == null || level.getRandom().nextInt(3) == 0) enemy.setTarget(minion);
+                } else if (minion.distanceTo(player) > 40) {
+                    minion.teleportTo(player.getX(), player.getY(), player.getZ());
+                } else if (minion.distanceTo(player) > 6) {
+                    minion.getNavigation().moveTo(player, 1.2);
+                }
+            }
+        }
+    }
+
+    private static boolean corrupted(BlockState state) {
+        return state.is(Blocks.NETHERRACK) || state.is(Blocks.CRIMSON_NYLIUM) || state.is(Blocks.SOUL_SAND)
+                || state.is(Blocks.MAGMA_BLOCK) || state.is(Blocks.BLACKSTONE);
+    }
+
+    private static void buff(ServerPlayer p, Holder<MobEffect> type) {
+        p.addEffect(new MobEffectInstance(type, 60, 0, true, false, true));
+    }
+
+    private static void empowerPlayers(ServerLevel level, HordeState s, List<ServerPlayer> players) {
+        int power = s.overlord[3];
+        if (power == 0) return;
+        for (ServerPlayer p : players) {
+            if (!corrupted(level.getBlockState(p.blockPosition().below()))) continue;
+            buff(p, MobEffects.FIRE_RESISTANCE);
+            buff(p, MobEffects.MOVEMENT_SPEED);
+            if (power >= 2) buff(p, MobEffects.REGENERATION);
+            if (power >= 3) buff(p, MobEffects.DAMAGE_BOOST);
+        }
+    }
+
+    /** Purifiers walk the land and turn it back. */
+    private static void purify(ServerLevel level, HordeState s, List<ServerPlayer> players) {
+        List<Mob> seen = new ArrayList<>();
+        for (ServerPlayer player : players) {
+            for (Mob m : level.getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(80),
+                    mob -> mob.isAlive() && mob.getTags().contains(PURIFIER))) {
+                if (!seen.contains(m)) seen.add(m);
+            }
+        }
+        for (Mob m : seen) {
+            for (int n = 0; n < 8; n++) {
+                int x = m.getBlockX() + level.getRandom().nextInt(11) - 5;
+                int z = m.getBlockZ() + level.getRandom().nextInt(11) - 5;
+                if (!level.hasChunkAt(new BlockPos(x, 0, z))) continue;
+                BlockPos pos = new BlockPos(x, level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1, z);
+                BlockState state = level.getBlockState(pos);
+                Block clean = state.is(Blocks.CRIMSON_NYLIUM) ? Blocks.GRASS_BLOCK
+                        : state.is(Blocks.NETHERRACK) ? Blocks.DIRT
+                        : state.is(Blocks.SOUL_SAND) ? Blocks.SAND
+                        : state.is(Blocks.MAGMA_BLOCK) ? Blocks.WATER : null;
+                if (clean == null) continue;
+                set(level, pos, clean);
+                s.infected = Math.max(0, s.infected - 1);
+                level.sendParticles(ParticleTypes.END_ROD, x + 0.5, pos.getY() + 1.2, z + 0.5,
+                        3, 0.2, 0.2, 0.2, 0.01);
+            }
+        }
+        // A new Purifier arrives regularly, sooner as the infection grows.
+        if (percent(s) >= 10 && seen.size() < 1 + percent(s) / 30 && seconds % 90 == 0) {
+            ServerPlayer target = players.get(level.getRandom().nextInt(players.size()));
+            spawn(level, s, target, EntityType.VINDICATOR, percent(s) / 25, "Purifier");
+            for (Mob m : level.getEntitiesOfClass(Mob.class, target.getBoundingBox().inflate(48),
+                    mob -> mob.hasCustomName() && "Purifier".equals(mob.getCustomName().getString()))) {
+                m.addTag(PURIFIER);
+            }
+        }
     }
 
     private static int heartIndex(HordeState s, BlockPos pos) {
@@ -137,7 +354,7 @@ public final class Infection {
             ACTIVE.clear();
             List<Entity> defenders = new ArrayList<>();
             for (Entity e : server.overworld().getAllEntities()) {
-                if (e.getTags().contains(SPAWNED)) defenders.add(e);
+                if (e.getTags().contains(SPAWNED) || e.getTags().contains(MINION)) defenders.add(e);
             }
             defenders.forEach(Entity::discard);
             return "Infection mode OFF. Changed terrain stays changed.";
@@ -185,7 +402,7 @@ public final class Infection {
         s.essence -= cost;
         level.setBlock(pos, Blocks.RESPAWN_ANCHOR.defaultBlockState(), 3);
         s.hearts[free] = pos.asLong();
-        s.heartHealth[free] = HEART_HEALTH;
+        s.heartHealth[free] = heartHealth(s);
         s.heartRadius[free] = 4;
         s.setDirty();
         level.playSound(null, pos, SoundEvents.WITHER_SPAWN, SoundSource.BLOCKS, 1f, 0.6f);
@@ -229,23 +446,30 @@ public final class Infection {
         if (heartCount(s) == 0) return;
 
         spread(level, s);
-        mutate(level, s, players, percent / 25);
+        int upgrades = 0;
+        for (int u : s.overlord) upgrades += u;
+        // The stronger you become, the harder the world pushes.
+        mutate(level, s, players, percent / 25 + upgrades / 5);
+        lead(level, players);
+        empowerPlayers(level, s, players);
+        purify(level, s, players);
         attackHearts(server, level, s);
         if (seconds % Math.max(15, 40 - percent / 4) == 0) {
             ServerPlayer target = players.get(level.getRandom().nextInt(players.size()));
-            squad(level, s, target, 3 + percent / 20, percent / 25);
+            squad(level, s, target, 3 + percent / 20 + upgrades / 4, percent / 25);
         }
         milestones(server, level, s, players);
     }
 
     private static void spread(ServerLevel level, HordeState s) {
         RandomSource random = level.getRandom();
-        int samples = Math.max(1, Config.get().infectionSpreadPerSecond);
+        int samples = Math.max(1, Config.get().infectionSpreadPerSecond) * (2 + s.overlord[0]) / 2;
+        int maxRadius = MAX_RADIUS + 16 * s.overlord[0];
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0) continue;
             BlockPos heart = BlockPos.of(s.hearts[i]);
             if (!level.hasChunkAt(heart)) continue;
-            if (seconds % 3 == 0 && s.heartRadius[i] < MAX_RADIUS) s.heartRadius[i]++;
+            if (seconds % 3 == 0 && s.heartRadius[i] < maxRadius) s.heartRadius[i]++;
             int radius = s.heartRadius[i];
             for (int n = 0; n < samples; n++) {
                 int dx = random.nextInt(radius * 2 + 1) - radius;
@@ -321,7 +545,8 @@ public final class Infection {
 
     private static boolean canMutate(Mob mob) {
         if (!(mob instanceof Animal || mob instanceof Enemy) || mob.getMaxHealth() > 150) return false;
-        if (mob.getTags().contains(HordeManager.TAG) || mob.hasCustomName()) return false;
+        if (mob.getTags().contains(HordeManager.TAG) || mob.getTags().contains(MINION)
+                || mob.hasCustomName()) return false;
         if (mob instanceof TamableAnimal pet && pet.isTame()) return false;
         return !(mob instanceof AbstractHorse horse && horse.isTamed());
     }
@@ -405,8 +630,18 @@ public final class Infection {
                 s.heartHealth[i] -= Math.min(6, attackers);
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                     p.displayClientMessage(Component.literal("A heart is under attack: "
-                            + Math.max(0, s.heartHealth[i]) + "/" + HEART_HEALTH), true);
+                            + Math.max(0, s.heartHealth[i]) + "/" + heartHealth(s)), true);
                 }
+            }
+            if (s.overlord[4] > 0) {
+                for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(pos).inflate(4),
+                        mob -> mob.isAlive() && mob.getTags().contains(MUTATED))) {
+                    m.igniteForSeconds(3f);
+                    m.hurt(level.damageSources().magic(), 2f * s.overlord[4]);
+                }
+            }
+            if (attackers == 0 && s.overlord[1] > 0 && s.heartHealth[i] > 0) {
+                s.heartHealth[i] = Math.min(heartHealth(s), s.heartHealth[i] + s.overlord[1]);
             }
             if (s.heartHealth[i] > 0) continue;
             if (level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) level.removeBlock(pos, false);

@@ -247,6 +247,21 @@ public final class NightSiege implements ModInitializer {
                                 .executes(ctx -> reply(ctx.getSource(), Infection.toggle(ctx.getSource().getServer())))
                                 .then(Commands.literal("boost").executes(ctx ->
                                         reply(ctx.getSource(), Infection.boost(ctx.getSource().getServer())))))
+                        .then(Commands.literal("overlord").requires(NightSiege::mayControl)
+                                .then(Commands.literal("upgrade")
+                                        .then(Commands.argument("name", StringArgumentType.word())
+                                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                        List.of("spread", "fortitude", "brood", "corruption", "thorns"),
+                                                        builder))
+                                                .executes(ctx -> reply(ctx.getSource(), Infection.upgrade(
+                                                        ctx.getSource().getServer(),
+                                                        StringArgumentType.getString(ctx, "name"))))))
+                                .then(Commands.argument("power", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                List.of("summon", "rally", "surge", "tendril"), builder))
+                                        .executes(ctx -> reply(ctx.getSource(), Infection.command(
+                                                ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "power"))))))
                         .then(Commands.literal("heart").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), Infection.plant(ctx.getSource().getPlayerOrException()))))
                         .then(Commands.literal("survivor").requires(NightSiege::mayControl).executes(ctx ->
@@ -591,7 +606,8 @@ public final class NightSiege implements ModInitializer {
             info += "\n" + Wasteland.status(s);
         }
         if (s.infection) {
-            info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence;
+            info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence
+                    + "\n" + Infection.upgradeStatus(s);
         }
         int flags = (s.infection ? OpenMenu.INFECTION : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
@@ -778,6 +794,8 @@ public final class NightSiege implements ModInitializer {
             "  supply, settlement",
             "--- Infection mode (hardest; use a spare world) ---",
             "/horde infection (twice to start), /horde heart",
+            "/horde overlord summon, rally, surge, tendril",
+            "/horde overlord upgrade spread, fortitude, brood, corruption, thorns",
             "--- Survivors and weather (Apocalypse) ---",
             "Right-click a stranded survivor to send them to your base.",
             "/horde weakpoints - check your base design (Apocalypse)",
