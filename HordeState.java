@@ -90,6 +90,9 @@ public final class HordeState extends SavedData {
     /** Tunnel entrance (0 = none), the day it appeared and the last day a nest was active. */
     public long nestPos;
     public int nestDay, lastNestDay;
+    /** Station position of each room (0 = not built), in Rooms.Room order. */
+    public final long[] rooms = new long[10];
+    public int armoryArrows, samples, prisoners, prisonDay;
     /** Base blocks broken since the last repair. */
     public int wallDamage;
     /** Radio mission: target (0 = none), kills still needed and the last day to finish. */
@@ -143,6 +146,12 @@ public final class HordeState extends SavedData {
         for (long corpse : tag.getLongArray("corpses")) s.corpses.add(corpse);
         s.nemesisName = tag.getString("nemesisName");
         s.nemesisRank = tag.getInt("nemesisRank");
+        long[] savedRooms = tag.getLongArray("rooms");
+        System.arraycopy(savedRooms, 0, s.rooms, 0, Math.min(savedRooms.length, s.rooms.length));
+        s.armoryArrows = tag.getInt("armoryArrows");
+        s.samples = tag.getInt("samples");
+        s.prisoners = tag.getInt("prisoners");
+        s.prisonDay = tag.getInt("prisonDay");
         s.nestPos = tag.getLong("nestPos");
         s.nestDay = tag.getInt("nestDay");
         s.lastNestDay = tag.getInt("lastNestDay");
@@ -211,6 +220,11 @@ public final class HordeState extends SavedData {
         tag.putLongArray("corpses", corpses.stream().mapToLong(Long::longValue).toArray());
         tag.putString("nemesisName", nemesisName);
         tag.putInt("nemesisRank", nemesisRank);
+        tag.putLongArray("rooms", rooms.clone());
+        tag.putInt("armoryArrows", armoryArrows);
+        tag.putInt("samples", samples);
+        tag.putInt("prisoners", prisoners);
+        tag.putInt("prisonDay", prisonDay);
         tag.putLong("nestPos", nestPos);
         tag.putInt("nestDay", nestDay);
         tag.putInt("lastNestDay", lastNestDay);

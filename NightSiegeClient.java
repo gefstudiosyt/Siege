@@ -25,7 +25,7 @@ public final class NightSiegeClient implements ClientModInitializer {
     /** Every command as a button, in four tabs. Buttons simply run the command. */
     private static final class MenuScreen extends Screen {
         private static final int WIDTH = 318, HEIGHT = 232;
-        private static final String[] TABS = {"Game", "Base", "Apocalypse", "Testing"};
+        private static final String[] TABS = {"Game", "Base", "Apocalypse", "Rooms", "Testing"};
         private static int tab;
         private static int testDay;
         private final NightSiege.OpenMenu data;
@@ -58,7 +58,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                 Button button = Button.builder(Component.literal(TABS[i]), b -> {
                     tab = index;
                     rebuildWidgets();
-                }).bounds(left() + 4 + i * 78, top() + 20, 76, 18).build();
+                }).bounds(left() + 4 + i * 62, top() + 20, 60, 18).build();
                 button.active = tab != i;
                 addRenderableWidget(button);
             }
@@ -72,7 +72,6 @@ public final class NightSiegeClient implements ClientModInitializer {
                     stay("Supply only: " + onOff(NightSiege.OpenMenu.SUPPLY), "horde supply");
                     leave("Status", "horde status");
                     leave("Help", "horde help");
-                    leave("Radio mission", "horde radio");
                     cell = 6;
                     stay("Easy", "horde difficulty easy");
                     stay("Normal", "horde difficulty normal");
@@ -100,11 +99,20 @@ public final class NightSiegeClient implements ClientModInitializer {
                 }
                 case 2 -> {
                     stay("Mode: " + (apocalypse ? "APOCALYPSE" : "Normal"), "horde apocalypse");
-                    leave("Radio mission", "horde radio");
                     leave("The Last Stand", "horde laststand");
                     leave("Specialization", "horde base spec");
                     stay("Barricades", "horde base barricade");
                     leave("Skill tree", "horde base skills");
+                }
+                case 3 -> {
+                    if (!apocalypse) return;
+                    Rooms.Room[] rooms = Rooms.Room.values();
+                    for (int i = 0; i < rooms.length; i++) {
+                        boolean built = (data.flags() & (32 << i)) != 0;
+                        String label = rooms[i].label.replace(" Room", "") + (built ? " \u2714" : "");
+                        // The button closes the menu so the result can be seen.
+                        leave(label, "horde room " + rooms[i].id());
+                    }
                 }
                 default -> {
                     int[] steps = {-10, -1, 1, 10};
@@ -126,7 +134,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     leave("Nemesis", "horde boss nemesis");
                     leave("Dig a nest", "horde nest");
                     for (String event : new String[]{"assault", "bloodmoon", "siege", "hunt", "blackout",
-                            "migration", "supply", "settlement", "radio"}) {
+                            "migration", "supply", "settlement"}) {
                         leave("Event: " + event, "horde event " + event);
                     }
                 }
@@ -175,9 +183,16 @@ public final class NightSiegeClient implements ClientModInitializer {
             super.render(g, mouseX, mouseY, delta);
             g.drawString(font, "NIGHT SIEGE", left() + 8, top() + 6, 0xFFF2D67A);
             // The testing tab is full of buttons, so it has no status text.
-            if (tab == 3) return;
+            if (tab == 4) return;
             int y = top() + (tab == 1 ? 164 : 124);
-            for (String line : data.info().split("\n")) {
+            String text = data.info();
+            if (tab == 3) {
+                text = flag(NightSiege.OpenMenu.APOCALYPSE)
+                        ? "Build a roofed room near your base. Stand inside, face an empty spot and "
+                        + "press a button. Costs 8 iron ingots. Right-click the station to use the room."
+                        : "Rooms are Apocalypse mode only. Switch it on in the Game tab.";
+            }
+            for (String line : text.split("\n")) {
                 for (var part : font.split(Component.literal(line), WIDTH - 12)) {
                     if (y > top() + HEIGHT - 10) return;
                     g.drawString(font, part, left() + 6, y, 0xFFCFC3A0);

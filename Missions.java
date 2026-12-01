@@ -14,7 +14,10 @@ import net.minecraft.world.item.Items;
 
 import java.util.List;
 
-/** Radio missions: a hunting job that must be finished before the end of the next day. */
+/**
+ * Radio missions, found at the Radio Room: a hunting job that must be finished before the end of
+ * the next day.
+ */
 public final class Missions {
     private static final String[] TARGETS = {"zombies", "skeletons", "spiders", "creepers"};
     private static final int[] COUNTS = {12, 8, 8, 4};
@@ -28,7 +31,7 @@ public final class Missions {
 
     /** Runs once a second. */
     static void tick(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
-        if (!Config.get().radioMissions || players.isEmpty()) return;
+        if (players.isEmpty()) return;
         int day = HordeManager.currentDay(server);
         if (s.mission != 0) {
             if (day > s.missionDeadline) {
@@ -38,11 +41,6 @@ public final class Missions {
             }
             return;
         }
-        long time = server.overworld().getDayTime() % 24000L;
-        if (!s.apocalypse || day < 3 || day <= s.lastMissionDay || time < 1000 || time > 6000 || HordeManager.busy(server)) return;
-        s.lastMissionDay = day;
-        s.setDirty();
-        if (server.overworld().getRandom().nextFloat() < 0.4f) offer(server);
     }
 
     public static String offer(MinecraftServer server) {

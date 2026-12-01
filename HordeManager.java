@@ -111,6 +111,7 @@ public final class HordeManager {
         if (++ticks % 20 != 0) return;
         Missions.tick(server, s, players);
         Infected.tick(server, s, players);
+        Rooms.tick(server, s, players);
         if (!busy(server)) checkSchedule(server, s, players);
         if (!busy(server)) Events.daytime(server, s, players);
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
@@ -134,6 +135,7 @@ public final class HordeManager {
                 if (s.baseMode) {
                     Base.onWaveWon(server, s, h, members(h, players));
                 }
+                Rooms.onWaveWon(s);
                 if (s.supplyMode) {
                     for (UUID id : h.players) s.owed.computeIfAbsent(id, k -> new ArrayList<>()).add(h.day);
                 }
@@ -161,7 +163,8 @@ public final class HordeManager {
         if (!scheduled && !overdueFinal) return;
 
         long time = server.overworld().getDayTime() % 24000L;
-        int warning = c.warningSeconds * 20;
+        boolean command = Rooms.has(s, Rooms.Room.COMMAND);
+        int warning = c.warningSeconds * 20 * (command ? 2 : 1);
         if (time < NIGHT_START - warning || time >= 23000) return;
 
         s.lastWaveDay = day;
@@ -171,9 +174,28 @@ public final class HordeManager {
         announce(players, "Day " + s.warningDay + ": a horde is approaching!");
         s.event = Events.rollNight(server, s, s.warningDay);
         if (!s.event.isEmpty()) announce(players, Events.warning(s.event));
+        if (command) announce(players, intel(server, s, players.size()));
         for (ServerPlayer p : players) {
             p.playNotifySound(SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 64f, 1f);
         }
+    }
+
+    /** What the Command Room can tell about the coming night. */
+    private static String intel(MinecraftServer server, HordeState s, int players) {
+        Config c = Config.get();
+        Waves.Wave wave = Waves.forDay(server, Math.min(s.warningDay, c.finalDay));
+        if (wave == null) return "Command Room: no intel.";
+        HordeState.Level difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
+        double scale = c.enemyCountMultiplier * difficulty.count * (1 + c.extraPlayerScaling * (players - 1));
+        int total = 0;
+        for (int count : wave.mobs.values()) total += (int) Math.round(count * scale);
+        String text = "Command Room: at least " + total + " enemies expected.";
+        int day = s.warningDay;
+        if (day >= 24 && day % 20 == 4) text += " The Breacher is with them.";
+        if (day >= 34 && day % 20 == 14) text += " The Mother is with them.";
+        if (s.nemesisRank > 0) text += " " + s.nemesisName + " has been sighted.";
+        if (Infected.nestReady(server, s)) text += " Expect diggers from the nest.";
+        return text;
     }
 
     public static void start(MinecraftServer server, int day) {
@@ -1524,7 +1546,7 @@ public final class HordeManager {
             List<Mob> enemies = level.getEntitiesOfClass(Mob.class, new AABB(origin).inflate(32),
                     m -> m.isAlive() && m.getTags().contains(TAG));
             Mob nearest = null;
-            boolean powered = !s.event.equals("blackout");
+            boolean powered = !s.event.equals("blackout") || Rooms.has(s, Rooms.Room.GENERATOR);
             for (Mob m : enemies) {
                 double distance = m.position().distanceTo(center);
                 if (defense >= 2 && distance <= 10) m.hurt(level.damageSources().magic(), 2f);
@@ -1547,7 +1569,7 @@ public final class HordeManager {
                         .limit(2)
                         .toList();
                 for (Mob m : targets) {
-                    m.hurt(level.damageSources().magic(), 4f);
+                    m.hurt(level.damageSources().magic(), Rooms.has(s, Rooms.Room.GENERATOR) ? 6f : 4f);
                     level.sendParticles(ParticleTypes.CRIT, m.getX(), m.getY(0.5), m.getZ(), 12, 0.3, 0.4, 0.3, 0.1);
                 }
                 if (!targets.isEmpty()) {
@@ -1557,6 +1579,9 @@ public final class HordeManager {
 
             if (combat >= 3 && !enemies.isEmpty()) golems(level, origin, "nightsiege_guard", 2, 2.5);
             if (has(s, 1, 3) && !enemies.isEmpty()) golems(level, origin, "nightsiege_soldier", 3, -1.5);
+            if (Rooms.has(s, Rooms.Room.BARRACKS) && !enemies.isEmpty()) {
+                golems(level, origin, "nightsiege_barracks", 1, 1.5);
+            }
         }
 
         /** Adds one golem per call until the base has the wanted number with this tag. */
@@ -1704,7 +1729,7 @@ public final class HordeManager {
     /** Night events change a wave; day events add something to find in the world. */
     public static final class Events {
         public static final List<String> NAMES = List.of(
-                "assault", "bloodmoon", "siege", "hunt", "blackout", "migration", "supply", "settlement", "radio");
+                "assault", "bloodmoon", "siege", "hunt", "blackout", "migration", "supply", "settlement");
 
         /** Harder difficulties see events more often. */
         private static boolean happens(MinecraftServer server, HordeState s) {

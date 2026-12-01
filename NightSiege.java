@@ -112,6 +112,10 @@ public final class NightSiege implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(OpenTree.TYPE, OpenTree.CODEC);
         PayloadTypeRegistry.playS2C().register(OpenMenu.TYPE, OpenMenu.CODEC);
         Infected.register();
+        Rooms.register();
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (source.getEntity() instanceof ServerPlayer killer) Rooms.onDeath(entity, killer);
+        });
         ServerLivingEntityEvents.AFTER_DEATH.register(Infected::onDeath);
         PayloadTypeRegistry.playC2S().register(BuySkill.TYPE, BuySkill.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(BuySkill.TYPE, (payload, context) -> {
@@ -235,8 +239,13 @@ public final class NightSiege implements ModInitializer {
                                             }
                                             return reply(ctx.getSource(), "Unknown difficulty: " + wanted);
                                         })))
-                        .then(Commands.literal("radio").executes(ctx ->
-                                reply(ctx.getSource(), Missions.status(ctx.getSource().getServer()))))
+                        .then(Commands.literal("room").requires(NightSiege::mayControl)
+                                .then(Commands.argument("name", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                java.util.Arrays.stream(Rooms.Room.values()).map(Rooms.Room::id), builder))
+                                        .executes(ctx -> reply(ctx.getSource(), Rooms.build(
+                                                ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "name"))))))
                         .then(Commands.literal("boss").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -558,8 +567,7 @@ public final class NightSiege implements ModInitializer {
         int left = s.hordes.stream().mapToInt(Horde::remaining).sum();
         String info = "Day " + HordeManager.currentDay(player.server) + "  |  Enemies left: " + left
                 + "  |  " + (s.baseMode ? s.baseDifficulty : s.difficulty).label + "\n"
-                + HordeManager.Base.info(player.server) + "\n"
-                + Missions.status(player.server);
+                + HordeManager.Base.info(player.server);
         if (s.apocalypse) {
             info += "\nNemesis: " + (s.nemesisRank == 0 ? "none" : s.nemesisName + " (rank " + s.nemesisRank + ")")
                     + "  |  Nest: " + (s.nestPos == 0 ? "none" : "active, find it!")
@@ -568,12 +576,14 @@ public final class NightSiege implements ModInitializer {
         int flags = (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
                 | (s.oritechBase ? OpenMenu.ORITECH : 0);
+        // Bits 5 and up mark which rooms are built.
+        for (int i = 0; i < s.rooms.length; i++) if (s.rooms[i] != 0) flags |= 32 << i;
         ServerPlayNetworking.send(player, new OpenMenu(info, flags, HordeManager.currentDay(player.server)));
     }
 
     private static final int MODE_SLOT = 3;
-    /** Radio, barricades, specialization and The Last Stand. */
-    private static final int[] APOCALYPSE_SLOTS = {18, 19, 25, 26};
+    /** Barricades, specialization and The Last Stand. */
+    private static final int[] APOCALYPSE_SLOTS = {19, 25, 26};
 
     /** The main menu: everything a player needs without typing commands. */
     private static void openHub(ServerPlayer player) {
@@ -601,7 +611,6 @@ public final class NightSiege implements ModInitializer {
         items.setItem(25, named(Items.SMITHING_TABLE, "Specialization",
                 s.spec == 0 ? "Not chosen yet" : HordeManager.Base.SPECS[s.spec - 1] + " base",
                 "Military, Fortress or Industrial"));
-        items.setItem(18, named(Items.BELL, "Radio", Missions.status(player.server)));
         items.setItem(19, named(Items.OAK_FENCE, "Build barricades", "A fence ring around your base",
                 s.supplyMode ? "Free in supply mode" : "Costs 64 planks"));
         items.setItem(22, named(Items.PAPER, "Help"));
@@ -618,7 +627,7 @@ public final class NightSiege implements ModInitializer {
         items.setItem(MODE_SLOT, named(s.apocalypse ? Items.WITHER_SKELETON_SKULL : Items.SKELETON_SKULL,
                 "Game mode: " + (s.apocalypse ? "APOCALYPSE" : "Normal"),
                 "Apocalypse adds mutations, new bosses,",
-                "new events, radio, siege warfare,",
+                "new events, rooms, siege warfare,",
                 "specializations and The Last Stand.",
                 "Click to switch"));
         if (!s.apocalypse) {
@@ -657,10 +666,6 @@ public final class NightSiege implements ModInitializer {
                 case 11 -> openMenu(p, true);
                 case 16 -> openSkills(p);
                 case 25 -> openSpecs(p);
-                case 18 -> {
-                    p.closeContainer();
-                    p.sendSystemMessage(Component.literal("[Night Siege] " + Missions.status(p.server)));
-                }
                 case 19 -> {
                     p.closeContainer();
                     if (canChange(p)) {
@@ -720,7 +725,6 @@ public final class NightSiege implements ModInitializer {
         }
         MinecraftServer server = source.getServer();
         HordeState s = HordeState.get(server);
-        if (name.equals("radio")) return reply(source, Missions.offer(server));
         if (name.equals("supply") || name.equals("settlement")) {
             ServerPlayer player = source.getPlayerOrException();
             boolean made = HordeManager.Events.spawnSite(server, s, player, name.equals("settlement"));
@@ -751,8 +755,11 @@ public final class NightSiege implements ModInitializer {
             "/horde boss <breacher, mother or nemesis>, nest",
             "/horde gui, difficulty <name>, supply, core, basetype",
             "/horde event <name> - assault, bloodmoon, siege, hunt, blackout, migration,",
-            "  supply, settlement, radio",
-            "/horde radio - your mission  |  /horde base barricade"};
+            "  supply, settlement",
+            "--- Rooms (Apocalypse) ---",
+            "Build a roofed room near your base, then use the Rooms tab in the menu.",
+            "Right-click a room's station to use it. The radio is in the Radio Room.",
+            "/horde base barricade"};
 
     private static int help(CommandSourceStack source) {
         for (String line : HELP) source.sendSuccess(() -> Component.literal(line), false);

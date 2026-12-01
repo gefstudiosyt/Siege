@@ -66,6 +66,12 @@ public final class Mutations {
         if (options.isEmpty()) return;
         Type type = options.get(level.getRandom().nextInt(options.size()));
         mob.addTag(type.tag());
+        // Laboratory research: mutants are weaker.
+        HordeState state = HordeState.get(level.getServer());
+        AttributeInstance health = mob.getAttribute(Attributes.MAX_HEALTH);
+        if (health != null && Rooms.has(state, Rooms.Room.LABORATORY)) {
+            health.setBaseValue(health.getBaseValue() * (1 - 0.1 * Rooms.level(state)));
+        }
         mob.setCustomName(Component.literal(type.label + " ").append(mob.getType().getDescription()));
         if (type == Type.ARMORED) {
             AttributeInstance armor = mob.getAttribute(Attributes.ARMOR);
