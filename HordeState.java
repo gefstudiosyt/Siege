@@ -84,6 +84,8 @@ public final class HordeState extends SavedData {
     /** Game mode: mutations, new bosses and events, radio, siege warfare, specializations, Last Stand. */
     public boolean apocalypse;
     public boolean infection, infectionWon;
+    /** Infection mode with upgrades, powers, minions and Purifiers. */
+    public boolean overlordMode;
     /** Rescued survivors per job. weather: 0 calm, 1 acid rain, 2 toxic fog, 3 heat wave. */
     public final int[] survivors = new int[4];
     public int weather, weatherDay, morningDay;
@@ -159,6 +161,7 @@ public final class HordeState extends SavedData {
         s.weatherDay = tag.getInt("weatherDay");
         s.morningDay = tag.getInt("morningDay");
         s.infectionWon = tag.getBoolean("infectionWon");
+        s.overlordMode = tag.getBoolean("overlordMode");
         long[] savedHearts = tag.getLongArray("hearts");
         System.arraycopy(savedHearts, 0, s.hearts, 0, Math.min(savedHearts.length, s.hearts.length));
         int[] savedHealth = tag.getIntArray("heartHealth");
@@ -250,6 +253,7 @@ public final class HordeState extends SavedData {
         tag.putInt("weatherDay", weatherDay);
         tag.putInt("morningDay", morningDay);
         tag.putBoolean("infectionWon", infectionWon);
+        tag.putBoolean("overlordMode", overlordMode);
         tag.putLongArray("hearts", hearts.clone());
         tag.putIntArray("heartHealth", heartHealth.clone());
         tag.putIntArray("heartRadius", heartRadius.clone());

@@ -72,6 +72,7 @@ public final class Infection {
     private static final List<Mob> ACTIVE = new ArrayList<>();
     private static int seconds;
     private static long confirmUntil;
+    private static boolean confirmOverlord;
 
     public static void register() {
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
@@ -129,8 +130,13 @@ public final class Infection {
         return (int) Math.min(100, s.infected * 100L / goal());
     }
 
+    /** An upgrade's level; upgrades do nothing in normal Infection mode. */
+    private static int rank(HordeState s, int upgrade) {
+        return s.overlordMode ? s.overlord[upgrade] : 0;
+    }
+
     private static int heartHealth(HordeState s) {
-        return HEART_HEALTH + 100 * s.overlord[1];
+        return HEART_HEALTH + 100 * rank(s, 1);
     }
 
     static String upgradeStatus(HordeState s) {
@@ -144,7 +150,7 @@ public final class Infection {
 
     public static String upgrade(MinecraftServer server, String name) {
         HordeState s = HordeState.get(server);
-        if (!s.infection) return "Turn on Infection mode first.";
+        if (!s.infection || !s.overlordMode) return "Turn on Overlord mode first.";
         int i = java.util.Arrays.asList(UPGRADES).indexOf(name);
         if (i < 0) return "Upgrades: " + String.join(", ", UPGRADES);
         if (s.overlord[i] >= MAX_UPGRADE) return "That upgrade is already at its highest.";
@@ -169,7 +175,7 @@ public final class Infection {
     /** Active powers: summon, rally, surge, tendril. */
     public static String command(ServerPlayer player, String power) {
         HordeState s = HordeState.get(player.server);
-        if (!s.infection) return "Turn on Infection mode first.";
+        if (!s.infection || !s.overlordMode) return "Turn on Overlord mode first.";
         ServerLevel level = player.server.overworld();
         if (player.serverLevel() != level) return "Your power only works in the Overworld.";
         if (heartCount(s) == 0) return "Plant a heart first.";
@@ -344,37 +350,57 @@ public final class Infection {
     }
 
     /** Switching on takes two presses, because the terrain changes cannot be undone. */
-    public static String toggle(MinecraftServer server) {
+    public static String toggle(MinecraftServer server, boolean overlord) {
         if (HordeManager.busy(server)) return "Wait until the current horde is over.";
         HordeState s = HordeState.get(server);
-        if (s.infection) {
+        String name = overlord ? "Overlord" : "Infection";
+        if (s.infection && s.overlordMode == overlord) {
             s.infection = false;
             s.setDirty();
             BAR.removeAllPlayers();
             ACTIVE.clear();
-            List<Entity> defenders = new ArrayList<>();
-            for (Entity e : server.overworld().getAllEntities()) {
-                if (e.getTags().contains(SPAWNED) || e.getTags().contains(MINION)) defenders.add(e);
+            discard(server, true);
+            return name + " mode OFF. Changed terrain stays changed.";
+        }
+        if (s.infection) {
+            // Switching between the two keeps hearts and progress.
+            s.overlordMode = overlord;
+            if (!overlord) discard(server, false);
+            for (int i = 0; i < s.heartHealth.length; i++) {
+                s.heartHealth[i] = Math.min(s.heartHealth[i], heartHealth(s));
             }
-            defenders.forEach(Entity::discard);
-            return "Infection mode OFF. Changed terrain stays changed.";
+            s.setDirty();
+            return "Switched to " + name + " mode.";
         }
         long now = server.getTickCount();
-        if (now > confirmUntil || confirmUntil - now > 600) {
+        if (confirmOverlord != overlord || now > confirmUntil || confirmUntil - now > 600) {
+            confirmOverlord = overlord;
             confirmUntil = now + 600;
-            return "WARNING: Infection mode permanently turns this world's land into Nether blocks. "
+            return "WARNING: " + name + " mode permanently turns this world's land into Nether blocks. "
                     + "Use a new or spare world! Press it again within 30 seconds to start.";
         }
         confirmUntil = 0;
         s.infection = true;
+        s.overlordMode = overlord;
         s.apocalypse = false;
         s.standStartDay = 0;
         s.mission = 0;
         s.setDirty();
-        title(server, "INFECTION");
+        title(server, overlord ? "OVERLORD" : "INFECTION");
         broadcast(server, "You are the infection. Plant a heart (menu or /horde heart) and turn this "
-                + "world into the Nether. Everything alive will try to stop you.");
-        return "Infection mode ON.";
+                + "world into the Nether. Everything alive will try to stop you."
+                + (overlord ? " As Overlord you can upgrade it and command it." : ""));
+        return name + " mode ON.";
+    }
+
+    /** Removes Overlord creatures, and with all also the spawned defenders. */
+    private static void discard(MinecraftServer server, boolean all) {
+        List<Entity> found = new ArrayList<>();
+        for (Entity e : server.overworld().getAllEntities()) {
+            if (e.getTags().contains(MINION) || e.getTags().contains(PURIFIER)
+                    || all && e.getTags().contains(SPAWNED)) found.add(e);
+        }
+        found.forEach(Entity::discard);
     }
 
     public static String plant(ServerPlayer player) {
@@ -447,12 +473,14 @@ public final class Infection {
 
         spread(level, s);
         int upgrades = 0;
-        for (int u : s.overlord) upgrades += u;
+        for (int i = 0; i < s.overlord.length; i++) upgrades += rank(s, i);
         // The stronger you become, the harder the world pushes.
         mutate(level, s, players, percent / 25 + upgrades / 5);
-        lead(level, players);
-        empowerPlayers(level, s, players);
-        purify(level, s, players);
+        if (s.overlordMode) {
+            lead(level, players);
+            empowerPlayers(level, s, players);
+            purify(level, s, players);
+        }
         attackHearts(server, level, s);
         if (seconds % Math.max(15, 40 - percent / 4) == 0) {
             ServerPlayer target = players.get(level.getRandom().nextInt(players.size()));
@@ -463,8 +491,8 @@ public final class Infection {
 
     private static void spread(ServerLevel level, HordeState s) {
         RandomSource random = level.getRandom();
-        int samples = Math.max(1, Config.get().infectionSpreadPerSecond) * (2 + s.overlord[0]) / 2;
-        int maxRadius = MAX_RADIUS + 16 * s.overlord[0];
+        int samples = Math.max(1, Config.get().infectionSpreadPerSecond) * (2 + rank(s, 0)) / 2;
+        int maxRadius = MAX_RADIUS + 16 * rank(s, 0);
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0) continue;
             BlockPos heart = BlockPos.of(s.hearts[i]);
@@ -633,15 +661,15 @@ public final class Infection {
                             + Math.max(0, s.heartHealth[i]) + "/" + heartHealth(s)), true);
                 }
             }
-            if (s.overlord[4] > 0) {
+            if (rank(s, 4) > 0) {
                 for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(pos).inflate(4),
                         mob -> mob.isAlive() && mob.getTags().contains(MUTATED))) {
                     m.igniteForSeconds(3f);
-                    m.hurt(level.damageSources().magic(), 2f * s.overlord[4]);
+                    m.hurt(level.damageSources().magic(), 2f * rank(s, 4));
                 }
             }
-            if (attackers == 0 && s.overlord[1] > 0 && s.heartHealth[i] > 0) {
-                s.heartHealth[i] = Math.min(heartHealth(s), s.heartHealth[i] + s.overlord[1]);
+            if (attackers == 0 && rank(s, 1) > 0 && s.heartHealth[i] > 0) {
+                s.heartHealth[i] = Math.min(heartHealth(s), s.heartHealth[i] + rank(s, 1));
             }
             if (s.heartHealth[i] > 0) continue;
             if (level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) level.removeBlock(pos, false);

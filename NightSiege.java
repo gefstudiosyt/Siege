@@ -90,7 +90,7 @@ public final class NightSiege implements ModInitializer {
     /** Server to client: show the main menu. info is text lines, flags are the switches. */
     public record OpenMenu(String info, int flags, int day) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
-        public static final int INFECTION = 1 << 20;
+        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
                 new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
@@ -244,7 +244,9 @@ public final class NightSiege implements ModInitializer {
                                             return reply(ctx.getSource(), "Unknown difficulty: " + wanted);
                                         })))
                         .then(Commands.literal("infection").requires(NightSiege::mayControl)
-                                .executes(ctx -> reply(ctx.getSource(), Infection.toggle(ctx.getSource().getServer())))
+                                .executes(ctx -> reply(ctx.getSource(), Infection.toggle(ctx.getSource().getServer(), false)))
+                                .then(Commands.literal("overlord").executes(ctx ->
+                                        reply(ctx.getSource(), Infection.toggle(ctx.getSource().getServer(), true))))
                                 .then(Commands.literal("boost").executes(ctx ->
                                         reply(ctx.getSource(), Infection.boost(ctx.getSource().getServer())))))
                         .then(Commands.literal("overlord").requires(NightSiege::mayControl)
@@ -607,9 +609,10 @@ public final class NightSiege implements ModInitializer {
         }
         if (s.infection) {
             info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence
-                    + "\n" + Infection.upgradeStatus(s);
+                    + (s.overlordMode ? "\n" + Infection.upgradeStatus(s) : "");
         }
-        int flags = (s.infection ? OpenMenu.INFECTION : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
+        int flags = (s.infection && !s.overlordMode ? OpenMenu.INFECTION : 0)
+                | (s.infection && s.overlordMode ? OpenMenu.OVERLORD : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
                 | (s.oritechBase ? OpenMenu.ORITECH : 0);
         // Bits 5 and up mark which rooms are built.
@@ -794,6 +797,7 @@ public final class NightSiege implements ModInitializer {
             "  supply, settlement",
             "--- Infection mode (hardest; use a spare world) ---",
             "/horde infection (twice to start), /horde heart",
+            "/horde infection overlord - the version with upgrades and minions",
             "/horde overlord summon, rally, surge, tendril",
             "/horde overlord upgrade spread, fortitude, brood, corruption, thorns",
             "--- Survivors and weather (Apocalypse) ---",

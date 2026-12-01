@@ -74,7 +74,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     leave("Help", "horde help");
                     // Starting takes two presses; the server explains in chat.
                     leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
-                    leave("Plant heart", "horde heart");
+                    leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
                     cell = 6;
                     stay("Easy", "horde difficulty easy");
                     stay("Normal", "horde difficulty normal");
@@ -120,7 +120,10 @@ public final class NightSiegeClient implements ClientModInitializer {
                 }
                 case 4 -> {
                     leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
+                    leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
                     leave("Plant heart", "horde heart");
+                    // Powers and upgrades belong to Overlord mode only.
+                    if (!flag(NightSiege.OpenMenu.OVERLORD)) return;
                     leave("Summon minion", "horde overlord summon");
                     leave("Rally minions", "horde overlord rally");
                     leave("Surge (15)", "horde overlord surge");
