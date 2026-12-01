@@ -36,6 +36,11 @@ public final class Config {
     /** Armored, Regenerating, Toxic and Climbing horde mobs. */
     public boolean mutations = true;
     public boolean radioMissions = true;
+    /** Apocalypse mode: zombies that search, eat corpses, hold grudges and tunnel. */
+    public boolean smartZombies = true;
+    public boolean corpses = true;
+    public boolean nemesis = true;
+    public boolean nests = true;
     /** Repairing broken base walls costs cobblestone. */
     public boolean repairsCostMaterials = true;
     public boolean menuItem = true;

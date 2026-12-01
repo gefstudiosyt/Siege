@@ -83,6 +83,13 @@ public final class HordeState extends SavedData {
     public int spec, specTier, lastProductionDay;
     /** Game mode: mutations, new bosses and events, radio, siege warfare, specializations, Last Stand. */
     public boolean apocalypse;
+    public final List<Long> corpses = new ArrayList<>();
+    /** The Nemesis; rank 0 means there is none. */
+    public String nemesisName = "";
+    public int nemesisRank;
+    /** Tunnel entrance (0 = none), the day it appeared and the last day a nest was active. */
+    public long nestPos;
+    public int nestDay, lastNestDay;
     /** Base blocks broken since the last repair. */
     public int wallDamage;
     /** Radio mission: target (0 = none), kills still needed and the last day to finish. */
@@ -133,6 +140,12 @@ public final class HordeState extends SavedData {
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
         s.apocalypse = tag.getBoolean("apocalypse");
+        for (long corpse : tag.getLongArray("corpses")) s.corpses.add(corpse);
+        s.nemesisName = tag.getString("nemesisName");
+        s.nemesisRank = tag.getInt("nemesisRank");
+        s.nestPos = tag.getLong("nestPos");
+        s.nestDay = tag.getInt("nestDay");
+        s.lastNestDay = tag.getInt("lastNestDay");
         s.spec = tag.getInt("spec");
         s.specTier = tag.getInt("specTier");
         s.lastProductionDay = tag.getInt("lastProductionDay");
@@ -195,6 +208,12 @@ public final class HordeState extends SavedData {
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
         tag.putBoolean("apocalypse", apocalypse);
+        tag.putLongArray("corpses", corpses.stream().mapToLong(Long::longValue).toArray());
+        tag.putString("nemesisName", nemesisName);
+        tag.putInt("nemesisRank", nemesisRank);
+        tag.putLong("nestPos", nestPos);
+        tag.putInt("nestDay", nestDay);
+        tag.putInt("lastNestDay", lastNestDay);
         tag.putInt("spec", spec);
         tag.putInt("specTier", specTier);
         tag.putInt("lastProductionDay", lastProductionDay);

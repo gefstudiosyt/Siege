@@ -87,10 +87,32 @@ public final class NightSiege implements ModInitializer {
         }
     }
 
+    /** Server to client: show the main menu. info is text lines, flags are the switches. */
+    public record OpenMenu(String info, int flags, int day) implements CustomPacketPayload {
+        public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
+        public static final CustomPacketPayload.Type<OpenMenu> TYPE =
+                new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
+                (buf, v) -> {
+                    buf.writeUtf(v.info);
+                    buf.writeVarInt(v.flags);
+                    buf.writeVarInt(v.day);
+                },
+                buf -> new OpenMenu(buf.readUtf(), buf.readVarInt(), buf.readVarInt()));
+
+        @Override
+        public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     @Override
     public void onInitialize() {
         Config.load();
         PayloadTypeRegistry.playS2C().register(OpenTree.TYPE, OpenTree.CODEC);
+        PayloadTypeRegistry.playS2C().register(OpenMenu.TYPE, OpenMenu.CODEC);
+        Infected.register();
+        ServerLivingEntityEvents.AFTER_DEATH.register(Infected::onDeath);
         PayloadTypeRegistry.playC2S().register(BuySkill.TYPE, BuySkill.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(BuySkill.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
@@ -183,12 +205,42 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), Siege.barricade(ctx.getSource().getPlayerOrException())))))
                         .then(Commands.literal("apocalypse").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), HordeManager.toggleApocalypse(ctx.getSource().getServer()))))
+                        .then(Commands.literal("gui").executes(ctx -> {
+                            openHub(ctx.getSource().getPlayerOrException());
+                            return 1;
+                        }))
+                        .then(Commands.literal("supply").requires(NightSiege::mayControl).executes(ctx -> {
+                            toggleSupply(ctx.getSource().getPlayerOrException());
+                            return 1;
+                        }))
+                        .then(Commands.literal("core").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), HordeManager.Core.toggle(ctx.getSource().getServer()))))
+                        .then(Commands.literal("basetype").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), HordeManager.Base.toggleType(ctx.getSource().getServer()))))
+                        .then(Commands.literal("nest").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), Infected.testNest(ctx.getSource().getPlayerOrException()))))
+                        .then(Commands.literal("difficulty").requires(NightSiege::mayControl)
+                                .then(Commands.argument("level", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                java.util.Arrays.stream(HordeState.Level.values())
+                                                        .map(l -> l.name().toLowerCase(java.util.Locale.ROOT)), builder))
+                                        .executes(ctx -> {
+                                            ServerPlayer player = ctx.getSource().getPlayerOrException();
+                                            String wanted = StringArgumentType.getString(ctx, "level");
+                                            for (HordeState.Level l : HordeState.Level.values()) {
+                                                if (l.name().equalsIgnoreCase(wanted)) {
+                                                    choose(player, l);
+                                                    return 1;
+                                                }
+                                            }
+                                            return reply(ctx.getSource(), "Unknown difficulty: " + wanted);
+                                        })))
                         .then(Commands.literal("radio").executes(ctx ->
                                 reply(ctx.getSource(), Missions.status(ctx.getSource().getServer()))))
                         .then(Commands.literal("boss").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
-                                                List.of("breacher", "mother"), builder))
+                                                List.of("breacher", "mother", "nemesis"), builder))
                                         .executes(ctx -> reply(ctx.getSource(), HordeManager.testBoss(
                                                 ctx.getSource().getServer(), StringArgumentType.getString(ctx, "name"))))))
                         .then(Commands.literal("laststand").requires(NightSiege::mayControl)
@@ -502,6 +554,23 @@ public final class NightSiege implements ModInitializer {
         }
     }
 
+    private static void sendMenu(ServerPlayer player, HordeState s) {
+        int left = s.hordes.stream().mapToInt(Horde::remaining).sum();
+        String info = "Day " + HordeManager.currentDay(player.server) + "  |  Enemies left: " + left
+                + "  |  " + (s.baseMode ? s.baseDifficulty : s.difficulty).label + "\n"
+                + HordeManager.Base.info(player.server) + "\n"
+                + Missions.status(player.server);
+        if (s.apocalypse) {
+            info += "\nNemesis: " + (s.nemesisRank == 0 ? "none" : s.nemesisName + " (rank " + s.nemesisRank + ")")
+                    + "  |  Nest: " + (s.nestPos == 0 ? "none" : "active, find it!")
+                    + "  |  Corpses: " + s.corpses.size();
+        }
+        int flags = (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
+                | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
+                | (s.oritechBase ? OpenMenu.ORITECH : 0);
+        ServerPlayNetworking.send(player, new OpenMenu(info, flags, HordeManager.currentDay(player.server)));
+    }
+
     private static final int MODE_SLOT = 3;
     /** Radio, barricades, specialization and The Last Stand. */
     private static final int[] APOCALYPSE_SLOTS = {18, 19, 25, 26};
@@ -509,6 +578,12 @@ public final class NightSiege implements ModInitializer {
     /** The main menu: everything a player needs without typing commands. */
     private static void openHub(ServerPlayer player) {
         HordeState s = HordeState.get(player.server);
+        // Players with the mod installed get the graphical menu; others get the chest version.
+        if (ServerPlayNetworking.canSend(player, OpenMenu.TYPE)) {
+            if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+            sendMenu(player, s);
+            return;
+        }
         SimpleContainer items = new SimpleContainer(27);
         int left = s.hordes.stream().mapToInt(Horde::remaining).sum();
         items.setItem(4, named(Items.CLOCK, "Day " + HordeManager.currentDay(player.server),
@@ -673,7 +748,8 @@ public final class NightSiege implements ModInitializer {
             "/horde base spec - Military, Fortress or Industrial (permanent)",
             "--- Testing (world owner or operator) ---",
             "/horde start <day>, stop, setday <day>, laststand now",
-            "/horde boss <breacher or mother>",
+            "/horde boss <breacher, mother or nemesis>, nest",
+            "/horde gui, difficulty <name>, supply, core, basetype",
             "/horde event <name> - assault, bloodmoon, siege, hunt, blackout, migration,",
             "  supply, settlement, radio",
             "/horde radio - your mission  |  /horde base barricade"};

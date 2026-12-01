@@ -25,6 +25,8 @@ public final class Horde {
     }
 
     public int day;
+    /** Zombies that have tunnelled up during this horde. Not saved. */
+    public int emerged;
     public int total;
     /** For the battle report. Not saved. */
     public final Map<UUID, Integer> playerKills = new HashMap<>();

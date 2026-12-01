@@ -12,12 +12,184 @@ import net.minecraft.world.item.Items;
 
 import java.util.List;
 
-/** Client side only: the graphical skill tree. */
+/** Client side only: the main menu and the graphical skill tree. */
 public final class NightSiegeClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ClientPlayNetworking.registerGlobalReceiver(NightSiege.OpenTree.TYPE,
                 (payload, context) -> context.client().setScreen(new TreeScreen(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(NightSiege.OpenMenu.TYPE,
+                (payload, context) -> context.client().setScreen(new MenuScreen(payload)));
+    }
+
+    /** Every command as a button, in four tabs. Buttons simply run the command. */
+    private static final class MenuScreen extends Screen {
+        private static final int WIDTH = 318, HEIGHT = 232;
+        private static final String[] TABS = {"Game", "Base", "Apocalypse", "Testing"};
+        private static int tab;
+        private static int testDay;
+        private final NightSiege.OpenMenu data;
+        /** Next free button cell in the three-column grid. */
+        private int cell;
+
+        MenuScreen(NightSiege.OpenMenu data) {
+            super(Component.literal("NIGHT SIEGE"));
+            this.data = data;
+            if (testDay == 0) testDay = Math.max(2, data.day());
+        }
+
+        private int left() {
+            return (width - WIDTH) / 2;
+        }
+
+        private int top() {
+            return (height - HEIGHT) / 2;
+        }
+
+        private boolean flag(int bit) {
+            return (data.flags() & bit) != 0;
+        }
+
+        @Override
+        protected void init() {
+            cell = 0;
+            for (int i = 0; i < TABS.length; i++) {
+                int index = i;
+                Button button = Button.builder(Component.literal(TABS[i]), b -> {
+                    tab = index;
+                    rebuildWidgets();
+                }).bounds(left() + 4 + i * 78, top() + 20, 76, 18).build();
+                button.active = tab != i;
+                addRenderableWidget(button);
+            }
+            addRenderableWidget(Button.builder(Component.literal("X"), b -> onClose())
+                    .bounds(left() + WIDTH - 20, top() + 2, 16, 16).build());
+
+            boolean apocalypse = flag(NightSiege.OpenMenu.APOCALYPSE);
+            switch (tab) {
+                case 0 -> {
+                    stay("Mode: " + (apocalypse ? "APOCALYPSE" : "Normal"), "horde apocalypse");
+                    stay("Supply only: " + onOff(NightSiege.OpenMenu.SUPPLY), "horde supply");
+                    leave("Status", "horde status");
+                    leave("Help", "horde help");
+                    leave("Radio mission", "horde radio");
+                    cell = 6;
+                    stay("Easy", "horde difficulty easy");
+                    stay("Normal", "horde difficulty normal");
+                    stay("Hard", "horde difficulty hard");
+                    stay("Nightmare", "horde difficulty nightmare");
+                }
+                case 1 -> {
+                    leave("Place base here", "horde base place");
+                    stay("Base mode: " + onOff(NightSiege.OpenMenu.BASE_ON),
+                            flag(NightSiege.OpenMenu.BASE_ON) ? "horde base off" : "horde base on");
+                    stay("Evolve base", "horde base upgrade");
+                    stay("Repair", "horde base repair");
+                    stay("Barricades", "horde base barricade");
+                    leave("Base info", "horde base");
+                    leave("Skill tree", "horde base skills");
+                    leave("Specialization", "horde base spec");
+                    stay("Core mode: " + onOff(NightSiege.OpenMenu.CORE), "horde core");
+                    stay("Type: " + (flag(NightSiege.OpenMenu.ORITECH) ? "Oritech" : "Normal"), "horde basetype");
+                    cell = 12;
+                    stay("Base Easy", "horde difficulty base_easy");
+                    stay("Base Normal", "horde difficulty base_normal");
+                    stay("Base Hard", "horde difficulty base_hard");
+                    stay("Base Nightmare", "horde difficulty base_nightmare");
+                    stay("Base Marathon", "horde difficulty base_marathon");
+                }
+                case 2 -> {
+                    stay("Mode: " + (apocalypse ? "APOCALYPSE" : "Normal"), "horde apocalypse");
+                    leave("Radio mission", "horde radio");
+                    leave("The Last Stand", "horde laststand");
+                    leave("Specialization", "horde base spec");
+                    stay("Barricades", "horde base barricade");
+                    leave("Skill tree", "horde base skills");
+                }
+                default -> {
+                    int[] steps = {-10, -1, 1, 10};
+                    for (int i = 0; i < steps.length; i++) {
+                        int step = steps[i];
+                        addRenderableWidget(Button.builder(
+                                Component.literal((step > 0 ? "+" : "") + step + " day"), b -> {
+                                    testDay = Math.max(1, testDay + step);
+                                    rebuildWidgets();
+                                }).bounds(left() + 6 + i * 77, top() + 42, 75, 18).build());
+                    }
+                    cell = 3;
+                    leave("Start day " + testDay, "horde start " + testDay);
+                    stay("Set day " + testDay, "horde setday " + testDay);
+                    stay("Stop horde", "horde stop");
+                    leave("Last Stand now", "horde laststand now");
+                    leave("Breacher", "horde boss breacher");
+                    leave("Mother", "horde boss mother");
+                    leave("Nemesis", "horde boss nemesis");
+                    leave("Dig a nest", "horde nest");
+                    for (String event : new String[]{"assault", "bloodmoon", "siege", "hunt", "blackout",
+                            "migration", "supply", "settlement", "radio"}) {
+                        leave("Event: " + event, "horde event " + event);
+                    }
+                }
+            }
+        }
+
+        private String onOff(int bit) {
+            return flag(bit) ? "ON" : "OFF";
+        }
+
+        /** A button that runs a command and then refreshes this menu. */
+        private void stay(String label, String command) {
+            add(label, command, true);
+        }
+
+        /** A button that runs a command and closes the menu. */
+        private void leave(String label, String command) {
+            add(label, command, false);
+        }
+
+        private void add(String label, String command, boolean refresh) {
+            int x = left() + 6 + cell % 3 * 103;
+            int y = top() + 42 + cell / 3 * 20;
+            cell++;
+            addRenderableWidget(Button.builder(Component.literal(label), b -> {
+                // Closing first lets a screen opened by the command stay open.
+                if (!refresh) onClose();
+                var connection = net.minecraft.client.Minecraft.getInstance().getConnection();
+                if (connection == null) return;
+                connection.sendCommand(command);
+                if (refresh) connection.sendCommand("horde gui");
+            }).bounds(x, y, 101, 18).build());
+        }
+
+        @Override
+        public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+            super.renderBackground(g, mouseX, mouseY, delta);
+            int x = left(), y = top();
+            g.fill(x - 2, y - 2, x + WIDTH + 2, y + HEIGHT + 2, 0xFF8A7440);
+            g.fill(x, y, x + WIDTH, y + HEIGHT, 0xF0262218);
+            g.fill(x, y, x + WIDTH, y + 19, 0xFF3D3522);
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+            super.render(g, mouseX, mouseY, delta);
+            g.drawString(font, "NIGHT SIEGE", left() + 8, top() + 6, 0xFFF2D67A);
+            // The testing tab is full of buttons, so it has no status text.
+            if (tab == 3) return;
+            int y = top() + (tab == 1 ? 164 : 124);
+            for (String line : data.info().split("\n")) {
+                for (var part : font.split(Component.literal(line), WIDTH - 12)) {
+                    if (y > top() + HEIGHT - 10) return;
+                    g.drawString(font, part, left() + 6, y, 0xFFCFC3A0);
+                    y += 10;
+                }
+            }
+        }
+
+        @Override
+        public boolean isPauseScreen() {
+            return false;
+        }
     }
 
     private static final class TreeScreen extends Screen {
