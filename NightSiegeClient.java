@@ -72,6 +72,9 @@ public final class NightSiegeClient implements ClientModInitializer {
                     stay("Supply only: " + onOff(NightSiege.OpenMenu.SUPPLY), "horde supply");
                     leave("Status", "horde status");
                     leave("Help", "horde help");
+                    // Starting takes two presses; the server explains in chat.
+                    leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
+                    leave("Plant heart", "horde heart");
                     cell = 6;
                     stay("Easy", "horde difficulty easy");
                     stay("Normal", "horde difficulty normal");
@@ -133,6 +136,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     leave("Mother", "horde boss mother");
                     leave("Nemesis", "horde boss nemesis");
                     leave("Dig a nest", "horde nest");
+                    leave("Infection +25%", "horde infection boost");
                     for (String event : new String[]{"assault", "bloodmoon", "siege", "hunt", "blackout",
                             "migration", "supply", "settlement"}) {
                         leave("Event: " + event, "horde event " + event);

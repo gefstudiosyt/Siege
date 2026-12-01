@@ -83,6 +83,10 @@ public final class HordeState extends SavedData {
     public int spec, specTier, lastProductionDay;
     /** Game mode: mutations, new bosses and events, radio, siege warfare, specializations, Last Stand. */
     public boolean apocalypse;
+    public boolean infection, infectionWon;
+    public final long[] hearts = new long[8];
+    public final int[] heartHealth = new int[8], heartRadius = new int[8];
+    public int infected, essence, infectionStage;
     public final List<Long> corpses = new ArrayList<>();
     /** The Nemesis; rank 0 means there is none. */
     public String nemesisName = "";
@@ -143,6 +147,17 @@ public final class HordeState extends SavedData {
         s.basePos = tag.getLong("basePos");
         s.skillPoints = tag.getInt("skillPoints");
         s.apocalypse = tag.getBoolean("apocalypse");
+        s.infection = tag.getBoolean("infection");
+        s.infectionWon = tag.getBoolean("infectionWon");
+        long[] savedHearts = tag.getLongArray("hearts");
+        System.arraycopy(savedHearts, 0, s.hearts, 0, Math.min(savedHearts.length, s.hearts.length));
+        int[] savedHealth = tag.getIntArray("heartHealth");
+        System.arraycopy(savedHealth, 0, s.heartHealth, 0, Math.min(savedHealth.length, s.heartHealth.length));
+        int[] savedRadius = tag.getIntArray("heartRadius");
+        System.arraycopy(savedRadius, 0, s.heartRadius, 0, Math.min(savedRadius.length, s.heartRadius.length));
+        s.infected = tag.getInt("infected");
+        s.essence = tag.getInt("essence");
+        s.infectionStage = tag.getInt("infectionStage");
         for (long corpse : tag.getLongArray("corpses")) s.corpses.add(corpse);
         s.nemesisName = tag.getString("nemesisName");
         s.nemesisRank = tag.getInt("nemesisRank");
@@ -217,6 +232,14 @@ public final class HordeState extends SavedData {
         tag.putLong("basePos", basePos);
         tag.putInt("skillPoints", skillPoints);
         tag.putBoolean("apocalypse", apocalypse);
+        tag.putBoolean("infection", infection);
+        tag.putBoolean("infectionWon", infectionWon);
+        tag.putLongArray("hearts", hearts.clone());
+        tag.putIntArray("heartHealth", heartHealth.clone());
+        tag.putIntArray("heartRadius", heartRadius.clone());
+        tag.putInt("infected", infected);
+        tag.putInt("essence", essence);
+        tag.putInt("infectionStage", infectionStage);
         tag.putLongArray("corpses", corpses.stream().mapToLong(Long::longValue).toArray());
         tag.putString("nemesisName", nemesisName);
         tag.putInt("nemesisRank", nemesisRank);

@@ -108,7 +108,10 @@ public final class HordeManager {
             }
         }
 
+        Infection.climb();
+
         if (++ticks % 20 != 0) return;
+        Infection.tick(server, s, players);
         Missions.tick(server, s, players);
         Infected.tick(server, s, players);
         Rooms.tick(server, s, players);
@@ -152,6 +155,8 @@ public final class HordeManager {
     private static void checkSchedule(MinecraftServer server, HordeState s, List<ServerPlayer> players) {
         Config c = Config.get();
         int day = currentDay(server);
+        // Infection mode has its own enemies.
+        if (s.infection) return;
         // No ordinary hordes while preparing for the Last Stand.
         if (s.standStartDay > 0) return;
         if (players.isEmpty() || day <= s.lastWaveDay || day < c.firstHordeDay) return;
@@ -296,6 +301,7 @@ public final class HordeManager {
     public static String toggleApocalypse(MinecraftServer server) {
         if (busy(server)) return "You cannot change the game mode during a horde.";
         HordeState s = HordeState.get(server);
+        if (s.infection) return "Turn Infection mode off first.";
         s.apocalypse = !s.apocalypse;
         if (!s.apocalypse) {
             s.standStartDay = 0;
@@ -1974,6 +1980,7 @@ public final class HordeManager {
 
         /** Starts at once, skipping the requirements. For testing. */
         public static String startNow(MinecraftServer server) {
+            if (HordeState.get(server).infection) return "Turn Infection mode off first.";
             stop(server);
             HordeState s = HordeState.get(server);
             s.apocalypse = true;

@@ -36,6 +36,9 @@ public final class Config {
     /** Armored, Regenerating, Toxic and Climbing horde mobs. */
     public boolean mutations = true;
     public boolean radioMissions = true;
+    /** Infection mode: ground columns to corrupt to win, and columns tried per heart per second. */
+    public int infectionGoal = 15000;
+    public int infectionSpreadPerSecond = 80;
     /** Apocalypse mode: zombies that search, eat corpses, hold grudges and tunnel. */
     public boolean smartZombies = true;
     public boolean corpses = true;

@@ -90,6 +90,7 @@ public final class NightSiege implements ModInitializer {
     /** Server to client: show the main menu. info is text lines, flags are the switches. */
     public record OpenMenu(String info, int flags, int day) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
+        public static final int INFECTION = 1 << 20;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
                 new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
@@ -113,6 +114,7 @@ public final class NightSiege implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(OpenMenu.TYPE, OpenMenu.CODEC);
         Infected.register();
         Rooms.register();
+        Infection.register();
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (source.getEntity() instanceof ServerPlayer killer) Rooms.onDeath(entity, killer);
         });
@@ -168,7 +170,8 @@ public final class NightSiege implements ModInitializer {
 
         EntitySleepEvents.ALLOW_SLEEPING.register((player, pos) -> {
             MinecraftServer server = player.level().getServer();
-            if (server == null || !Config.get().blockSleeping || !HordeManager.busy(server)) return null;
+            if (server == null || !Config.get().blockSleeping
+                    || !(HordeManager.busy(server) || HordeState.get(server).infection)) return null;
             player.displayClientMessage(Component.literal("You cannot sleep while a horde threatens"), true);
             return Player.BedSleepingProblem.OTHER_PROBLEM;
         });
@@ -239,6 +242,12 @@ public final class NightSiege implements ModInitializer {
                                             }
                                             return reply(ctx.getSource(), "Unknown difficulty: " + wanted);
                                         })))
+                        .then(Commands.literal("infection").requires(NightSiege::mayControl)
+                                .executes(ctx -> reply(ctx.getSource(), Infection.toggle(ctx.getSource().getServer())))
+                                .then(Commands.literal("boost").executes(ctx ->
+                                        reply(ctx.getSource(), Infection.boost(ctx.getSource().getServer())))))
+                        .then(Commands.literal("heart").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), Infection.plant(ctx.getSource().getPlayerOrException()))))
                         .then(Commands.literal("room").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -573,7 +582,10 @@ public final class NightSiege implements ModInitializer {
                     + "  |  Nest: " + (s.nestPos == 0 ? "none" : "active, find it!")
                     + "  |  Corpses: " + s.corpses.size();
         }
-        int flags = (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
+        if (s.infection) {
+            info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence;
+        }
+        int flags = (s.infection ? OpenMenu.INFECTION : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
                 | (s.oritechBase ? OpenMenu.ORITECH : 0);
         // Bits 5 and up mark which rooms are built.
@@ -756,6 +768,8 @@ public final class NightSiege implements ModInitializer {
             "/horde gui, difficulty <name>, supply, core, basetype",
             "/horde event <name> - assault, bloodmoon, siege, hunt, blackout, migration,",
             "  supply, settlement",
+            "--- Infection mode (hardest; use a spare world) ---",
+            "/horde infection (twice to start), /horde heart",
             "--- Rooms (Apocalypse) ---",
             "Build a roofed room near your base, then use the Rooms tab in the menu.",
             "Right-click a room's station to use it. The radio is in the Radio Room.",
