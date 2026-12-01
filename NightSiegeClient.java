@@ -106,6 +106,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     leave("Specialization", "horde base spec");
                     stay("Barricades", "horde base barricade");
                     leave("Skill tree", "horde base skills");
+                    leave("Weak points", "horde weakpoints");
                 }
                 case 3 -> {
                     if (!apocalypse) return;

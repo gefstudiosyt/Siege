@@ -116,6 +116,7 @@ public final class HordeManager {
         Infected.tick(server, s, players);
         Rooms.tick(server, s, players);
         Wasteland.tick(server, s, players);
+        WeakPoints.tick(server, s, players);
         if (!busy(server)) checkSchedule(server, s, players);
         if (!busy(server)) Events.daytime(server, s, players);
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);
@@ -180,7 +181,10 @@ public final class HordeManager {
         announce(players, "Day " + s.warningDay + ": a horde is approaching!");
         s.event = Events.rollNight(server, s, s.warningDay);
         if (!s.event.isEmpty()) announce(players, Events.warning(s.event));
-        if (command) announce(players, intel(server, s, players.size()));
+        if (command) {
+            announce(players, intel(server, s, players.size()));
+            announce(players, "Weak points: " + WeakPoints.report(server));
+        }
         for (ServerPlayer p : players) {
             p.playNotifySound(SoundEvents.RAID_HORN.value(), SoundSource.HOSTILE, 64f, 1f);
         }
@@ -240,6 +244,8 @@ public final class HordeManager {
 
             if (c.specialMobs) addSpecials(s, h, mobs, day, scale, group.size());
             Events.addToWave(s.event, h, mobs, day, scale);
+            int drawn = WeakPoints.noise(server, s);
+            for (int i = 0; i < drawn; i++) mobs.add(new Horde.Pending("minecraft:zombie", 0));
             Collections.shuffle(mobs);
 
             // Bosses go first so the active-mob cap never holds them back.

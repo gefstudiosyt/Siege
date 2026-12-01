@@ -253,6 +253,8 @@ public final class NightSiege implements ModInitializer {
                                 reply(ctx.getSource(), Wasteland.testSurvivor(ctx.getSource().getServer()))))
                         .then(Commands.literal("weather").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), Wasteland.testWeather(ctx.getSource().getServer()))))
+                        .then(Commands.literal("weakpoints").executes(ctx ->
+                                reply(ctx.getSource(), WeakPoints.report(ctx.getSource().getServer()))))
                         .then(Commands.literal("room").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -778,6 +780,7 @@ public final class NightSiege implements ModInitializer {
             "/horde infection (twice to start), /horde heart",
             "--- Survivors and weather (Apocalypse) ---",
             "Right-click a stranded survivor to send them to your base.",
+            "/horde weakpoints - check your base design (Apocalypse)",
             "--- Rooms (Apocalypse) ---",
             "Build a roofed room near your base, then use the Rooms tab in the menu.",
             "Right-click a room's station to use it. The radio is in the Radio Room.",
