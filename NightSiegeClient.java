@@ -136,6 +136,8 @@ public final class NightSiegeClient implements ClientModInitializer {
                     leave("Mother", "horde boss mother");
                     leave("Nemesis", "horde boss nemesis");
                     leave("Dig a nest", "horde nest");
+                    leave("Call survivor", "horde survivor");
+                    leave("Next weather", "horde weather");
                     leave("Infection +25%", "horde infection boost");
                     for (String event : new String[]{"assault", "bloodmoon", "siege", "hunt", "blackout",
                             "migration", "supply", "settlement"}) {

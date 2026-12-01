@@ -114,6 +114,7 @@ public final class NightSiege implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(OpenMenu.TYPE, OpenMenu.CODEC);
         Infected.register();
         Rooms.register();
+        Wasteland.register();
         Infection.register();
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (source.getEntity() instanceof ServerPlayer killer) Rooms.onDeath(entity, killer);
@@ -248,6 +249,10 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), Infection.boost(ctx.getSource().getServer())))))
                         .then(Commands.literal("heart").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), Infection.plant(ctx.getSource().getPlayerOrException()))))
+                        .then(Commands.literal("survivor").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), Wasteland.testSurvivor(ctx.getSource().getServer()))))
+                        .then(Commands.literal("weather").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), Wasteland.testWeather(ctx.getSource().getServer()))))
                         .then(Commands.literal("room").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -581,6 +586,7 @@ public final class NightSiege implements ModInitializer {
             info += "\nNemesis: " + (s.nemesisRank == 0 ? "none" : s.nemesisName + " (rank " + s.nemesisRank + ")")
                     + "  |  Nest: " + (s.nestPos == 0 ? "none" : "active, find it!")
                     + "  |  Corpses: " + s.corpses.size();
+            info += "\n" + Wasteland.status(s);
         }
         if (s.infection) {
             info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence;
@@ -770,6 +776,8 @@ public final class NightSiege implements ModInitializer {
             "  supply, settlement",
             "--- Infection mode (hardest; use a spare world) ---",
             "/horde infection (twice to start), /horde heart",
+            "--- Survivors and weather (Apocalypse) ---",
+            "Right-click a stranded survivor to send them to your base.",
             "--- Rooms (Apocalypse) ---",
             "Build a roofed room near your base, then use the Rooms tab in the menu.",
             "Right-click a room's station to use it. The radio is in the Radio Room.",

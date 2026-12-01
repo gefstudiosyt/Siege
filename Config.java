@@ -36,6 +36,8 @@ public final class Config {
     /** Armored, Regenerating, Toxic and Climbing horde mobs. */
     public boolean mutations = true;
     public boolean radioMissions = true;
+    public boolean survivors = true;
+    public boolean weather = true;
     /** Infection mode: ground columns to corrupt to win, and columns tried per heart per second. */
     public int infectionGoal = 15000;
     public int infectionSpreadPerSecond = 80;

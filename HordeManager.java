@@ -115,6 +115,7 @@ public final class HordeManager {
         Missions.tick(server, s, players);
         Infected.tick(server, s, players);
         Rooms.tick(server, s, players);
+        Wasteland.tick(server, s, players);
         if (!busy(server)) checkSchedule(server, s, players);
         if (!busy(server)) Events.daytime(server, s, players);
         if (s.baseMode && s.baseLevel > 0) Base.tick(server, s, players);

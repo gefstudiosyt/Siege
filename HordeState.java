@@ -84,6 +84,9 @@ public final class HordeState extends SavedData {
     /** Game mode: mutations, new bosses and events, radio, siege warfare, specializations, Last Stand. */
     public boolean apocalypse;
     public boolean infection, infectionWon;
+    /** Rescued survivors per job. weather: 0 calm, 1 acid rain, 2 toxic fog, 3 heat wave. */
+    public final int[] survivors = new int[4];
+    public int weather, weatherDay, morningDay;
     public final long[] hearts = new long[8];
     public final int[] heartHealth = new int[8], heartRadius = new int[8];
     public int infected, essence, infectionStage;
@@ -148,6 +151,11 @@ public final class HordeState extends SavedData {
         s.skillPoints = tag.getInt("skillPoints");
         s.apocalypse = tag.getBoolean("apocalypse");
         s.infection = tag.getBoolean("infection");
+        int[] savedSurvivors = tag.getIntArray("survivors");
+        System.arraycopy(savedSurvivors, 0, s.survivors, 0, Math.min(savedSurvivors.length, s.survivors.length));
+        s.weather = tag.getInt("weather");
+        s.weatherDay = tag.getInt("weatherDay");
+        s.morningDay = tag.getInt("morningDay");
         s.infectionWon = tag.getBoolean("infectionWon");
         long[] savedHearts = tag.getLongArray("hearts");
         System.arraycopy(savedHearts, 0, s.hearts, 0, Math.min(savedHearts.length, s.hearts.length));
@@ -233,6 +241,10 @@ public final class HordeState extends SavedData {
         tag.putInt("skillPoints", skillPoints);
         tag.putBoolean("apocalypse", apocalypse);
         tag.putBoolean("infection", infection);
+        tag.putIntArray("survivors", survivors.clone());
+        tag.putInt("weather", weather);
+        tag.putInt("weatherDay", weatherDay);
+        tag.putInt("morningDay", morningDay);
         tag.putBoolean("infectionWon", infectionWon);
         tag.putLongArray("hearts", hearts.clone());
         tag.putIntArray("heartHealth", heartHealth.clone());
