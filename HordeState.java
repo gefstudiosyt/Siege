@@ -87,6 +87,10 @@ public final class HordeState extends SavedData {
     /** Infection mode with upgrades, powers, minions and Purifiers. */
     public boolean overlordMode;
     public boolean paused;
+    /** Trials: unlocked by beating Overlord. trial is the running one (0 = none). */
+    public boolean overlordWon, trueOverlord;
+    public int trial, trialsDone, trialDeadline, spreadLoss;
+    public final long[] stations = new long[3];
     public int hordesWon, totalKills, streak, bestStreak, forecastDay;
     /** Rescued survivors per job. weather: 0 calm, 1 acid rain, 2 toxic fog, 3 heat wave. */
     public final int[] survivors = new int[4];
@@ -165,6 +169,14 @@ public final class HordeState extends SavedData {
         s.infectionWon = tag.getBoolean("infectionWon");
         s.overlordMode = tag.getBoolean("overlordMode");
         s.paused = tag.getBoolean("paused");
+        s.overlordWon = tag.getBoolean("overlordWon");
+        s.trueOverlord = tag.getBoolean("trueOverlord");
+        s.trial = tag.getInt("trial");
+        s.trialsDone = tag.getInt("trialsDone");
+        s.trialDeadline = tag.getInt("trialDeadline");
+        s.spreadLoss = tag.getInt("spreadLoss");
+        long[] savedStations = tag.getLongArray("stations");
+        System.arraycopy(savedStations, 0, s.stations, 0, Math.min(savedStations.length, s.stations.length));
         s.hordesWon = tag.getInt("hordesWon");
         s.totalKills = tag.getInt("totalKills");
         s.streak = tag.getInt("streak");
@@ -263,6 +275,13 @@ public final class HordeState extends SavedData {
         tag.putBoolean("infectionWon", infectionWon);
         tag.putBoolean("overlordMode", overlordMode);
         tag.putBoolean("paused", paused);
+        tag.putBoolean("overlordWon", overlordWon);
+        tag.putBoolean("trueOverlord", trueOverlord);
+        tag.putInt("trial", trial);
+        tag.putInt("trialsDone", trialsDone);
+        tag.putInt("trialDeadline", trialDeadline);
+        tag.putInt("spreadLoss", spreadLoss);
+        tag.putLongArray("stations", stations.clone());
         tag.putInt("hordesWon", hordesWon);
         tag.putInt("totalKills", totalKills);
         tag.putInt("streak", streak);

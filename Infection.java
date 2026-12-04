@@ -53,10 +53,10 @@ import java.util.List;
  * while every mob mutates to stop them.
  */
 public final class Infection {
-    private static final String MUTATED = "nightsiege_resist";
-    private static final String SPAWNED = "nightsiege_defender";
-    private static final String MINION = "nightsiege_minion";
-    private static final String PURIFIER = "nightsiege_purifier";
+    static final String MUTATED = "nightsiege_resist";
+    static final String SPAWNED = "nightsiege_defender";
+    static final String MINION = "nightsiege_minion";
+    static final String PURIFIER = "nightsiege_purifier";
     private static final String[] UPGRADES = {"spread", "fortitude", "brood", "corruption", "thorns"};
     private static final int MAX_UPGRADE = 3;
     private static final int MAX_HEARTS = 8;
@@ -113,7 +113,7 @@ public final class Infection {
             } else if (entity.getTags().contains(MUTATED) && source.getEntity() != null
                     && (source.getEntity() instanceof ServerPlayer
                     || source.getEntity().getTags().contains(MINION))) {
-                s.essence += entity.getMaxHealth() >= 150 ? 10 : 1;
+                s.essence += Trials.essence(s, entity.getMaxHealth() >= 150 ? 10 : 1, entity.getRandom());
                 s.setDirty();
                 if (source.getEntity() instanceof ServerPlayer killer) {
                     killer.displayClientMessage(Component.literal("Essence: " + s.essence), true);
@@ -136,7 +136,7 @@ public final class Infection {
     }
 
     private static int heartHealth(HordeState s) {
-        return HEART_HEALTH + 100 * rank(s, 1);
+        return (int) ((HEART_HEALTH + 100 * rank(s, 1)) * Trials.heartMult(s));
     }
 
     static String upgradeStatus(HordeState s) {
@@ -246,7 +246,17 @@ public final class Infection {
         multiply(mob, Attributes.ATTACK_DAMAGE, 1.5 + 0.5 * brood);
         mob.setHealth(mob.getMaxHealth());
         if (mob instanceof AbstractPiglin piglin) piglin.setImmuneToZombification(true);
-        mob.setCustomName(Component.literal("Infected Servant"));
+        if (s.trueOverlord) {
+            // The True Overlord mutation: tougher, faster, fireproof and self-healing.
+            mob.addTag("nightsiege_voidborn");
+            multiply(mob, Attributes.MAX_HEALTH, 1.5);
+            multiply(mob, Attributes.MOVEMENT_SPEED, 1.15);
+            mob.setHealth(mob.getMaxHealth());
+            mob.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, MobEffectInstance.INFINITE_DURATION));
+            mob.setCustomName(Component.literal("Voidborn Servant"));
+        } else {
+            mob.setCustomName(Component.literal("Infected Servant"));
+        }
         mob.setPersistenceRequired();
         level.addFreshEntity(mob);
         s.essence -= 5;
@@ -258,6 +268,7 @@ public final class Infection {
     private static void lead(ServerLevel level, List<ServerPlayer> players) {
         for (ServerPlayer player : players) {
             for (Mob minion : minions(level, player)) {
+                if (minion.getTags().contains("nightsiege_voidborn")) minion.heal(2f);
                 if (minion.getTarget() instanceof ServerPlayer) minion.setTarget(null);
                 Mob enemy = null;
                 for (Mob m : level.getEntitiesOfClass(Mob.class, minion.getBoundingBox().inflate(16),
@@ -354,8 +365,12 @@ public final class Infection {
         if (HordeManager.busy(server)) return "Wait until the current horde is over.";
         HordeState s = HordeState.get(server);
         String name = overlord ? "Overlord" : "Infection";
+        if (s.trial > 0 && !(s.infection && s.overlordMode == overlord)) {
+            return "A trial is running. Use /horde trial stop first.";
+        }
         if (s.infection && s.overlordMode == overlord) {
             s.infection = false;
+            s.trial = 0;
             s.setDirty();
             BAR.removeAllPlayers();
             ACTIVE.clear();
@@ -394,7 +409,7 @@ public final class Infection {
     }
 
     /** Removes Overlord creatures, and with all also the spawned defenders. */
-    private static void discard(MinecraftServer server, boolean all) {
+    static void discard(MinecraftServer server, boolean all) {
         List<Entity> found = new ArrayList<>();
         for (Entity e : server.overworld().getAllEntities()) {
             if (e.getTags().contains(MINION) || e.getTags().contains(PURIFIER)
@@ -418,15 +433,17 @@ public final class Infection {
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0) {
                 if (free < 0) free = i;
-            } else if (BlockPos.of(s.hearts[i]).closerThan(pos, 48)) {
-                return "Too close to another heart. Move at least 48 blocks away.";
+            } else if (BlockPos.of(s.hearts[i]).closerThan(pos, Trials.spacing(s))) {
+                return "Too close to another heart. Move at least " + Trials.spacing(s) + " blocks away.";
             }
         }
-        if (free < 0) return "You already have " + MAX_HEARTS + " hearts.";
-        int cost = heartCount(s) == 0 ? 0 : HEART_COST;
+        if (free < 0 || heartCount(s) >= Trials.maxHearts(s)) {
+            return "You already have the most hearts allowed (" + Math.min(MAX_HEARTS, Trials.maxHearts(s)) + ").";
+        }
+        int cost = Trials.heartCost(s, heartCount(s) == 0);
         if (s.essence < cost) return "A new heart needs " + cost + " essence. Kill mutants to get it.";
         s.essence -= cost;
-        level.setBlock(pos, Blocks.RESPAWN_ANCHOR.defaultBlockState(), 3);
+        level.setBlock(pos, (s.trueOverlord ? Blocks.CRYING_OBSIDIAN : Blocks.RESPAWN_ANCHOR).defaultBlockState(), 3);
         s.hearts[free] = pos.asLong();
         s.heartHealth[free] = heartHealth(s);
         s.heartRadius[free] = 4;
@@ -443,6 +460,43 @@ public final class Infection {
         s.essence += 25;
         s.setDirty();
         return "Infection is now " + percent(s) + "%.";
+    }
+
+    static boolean isHeart(BlockState state) {
+        return state.is(Blocks.RESPAWN_ANCHOR) || state.is(Blocks.CRYING_OBSIDIAN);
+    }
+
+    /** Ends Infection mode and any trial, removing the defenders and servants. */
+    static void shutdown(MinecraftServer server) {
+        HordeState s = HordeState.get(server);
+        s.infection = false;
+        s.trial = 0;
+        s.setDirty();
+        BAR.removeAllPlayers();
+        ACTIVE.clear();
+        discard(server, true);
+    }
+
+    static void newPurifier(ServerLevel level, HordeState s, ServerPlayer target) {
+        spawn(level, s, target, EntityType.VINDICATOR, percent(s) / 25 + 1, "Purifier");
+        for (Mob m : level.getEntitiesOfClass(Mob.class, target.getBoundingBox().inflate(48),
+                mob -> mob.hasCustomName() && "Purifier".equals(mob.getCustomName().getString()))) {
+            m.addTag(PURIFIER);
+        }
+    }
+
+    /** Turns one infected column back into grass, dirt, sand or water. */
+    static void cleanse(ServerLevel level, HordeState s, int x, int z) {
+        if (!level.hasChunkAt(new BlockPos(x, 0, z))) return;
+        BlockPos pos = new BlockPos(x, level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1, z);
+        BlockState state = level.getBlockState(pos);
+        Block clean = state.is(Blocks.CRIMSON_NYLIUM) ? Blocks.GRASS_BLOCK
+                : state.is(Blocks.NETHERRACK) ? Blocks.DIRT
+                : state.is(Blocks.SOUL_SAND) ? Blocks.SAND
+                : state.is(Blocks.MAGMA_BLOCK) ? Blocks.WATER : null;
+        if (clean == null) return;
+        set(level, pos, clean);
+        s.infected = Math.max(0, s.infected - 1);
     }
 
     static void hideBar() {
@@ -464,7 +518,7 @@ public final class Infection {
         players.forEach(BAR::addPlayer);
         int percent = percent(s);
         BAR.setName(Component.literal(s.infectionWon ? "THE WORLD IS INFECTED"
-                : "Infection " + percent + "%  |  Hearts " + heartCount(s) + "  |  Essence " + s.essence));
+                : Trials.label(server, s) + "Infection " + percent + "%  |  Hearts " + heartCount(s) + "  |  Essence " + s.essence));
         BAR.setProgress(percent / 100f);
         s.setDirty();
 
@@ -479,11 +533,12 @@ public final class Infection {
         int upgrades = 0;
         for (int i = 0; i < s.overlord.length; i++) upgrades += rank(s, i);
         // The stronger you become, the harder the world pushes.
-        mutate(level, s, players, percent / 25 + upgrades / 5);
+        mutate(level, s, players, percent / 25 + upgrades / 5 + Trials.mutation(s));
         if (s.overlordMode) {
             lead(level, players);
             empowerPlayers(level, s, players);
             purify(level, s, players);
+            Trials.tick(server, level, s, players);
         }
         attackHearts(server, level, s);
         if (seconds % Math.max(15, 40 - percent / 4) == 0) {
@@ -495,8 +550,9 @@ public final class Infection {
 
     private static void spread(ServerLevel level, HordeState s) {
         RandomSource random = level.getRandom();
-        int samples = Math.max(1, Config.get().infectionSpreadPerSecond) * (2 + rank(s, 0)) / 2;
-        int maxRadius = MAX_RADIUS + 16 * rank(s, 0);
+        int samples = Math.max(1, (int) (Math.max(1, Config.get().infectionSpreadPerSecond)
+                * (2 + rank(s, 0)) / 2 * Trials.spread(s, heartCount(s))));
+        int maxRadius = (int) ((MAX_RADIUS + 16 * rank(s, 0)) * Trials.radius(s));
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0) continue;
             BlockPos heart = BlockPos.of(s.hearts[i]);
@@ -597,12 +653,13 @@ public final class Infection {
         multiply(mob, Attributes.MOVEMENT_SPEED, 1.2);
         AttributeInstance follow = mob.getAttribute(Attributes.FOLLOW_RANGE);
         if (follow != null && follow.getBaseValue() < 64) follow.setBaseValue(64);
-        String mutation = MUTATIONS[level.getRandom().nextInt(MUTATIONS.length)];
+        String mutation = Trials.pick(level, MUTATIONS);
         mob.addTag("nightsiege_mut_" + mutation);
         if (mutation.equals("armored")) {
             AttributeInstance armor = mob.getAttribute(Attributes.ARMOR);
             if (armor != null) armor.setBaseValue(armor.getBaseValue() + 10);
         }
+        Trials.empower(level, mob);
         mob.setHealth(mob.getMaxHealth());
     }
 
@@ -657,7 +714,7 @@ public final class Infection {
             if (!level.hasChunkAt(pos)) continue;
             int attackers = level.getEntitiesOfClass(Mob.class, new AABB(pos).inflate(2.5),
                     m -> m.isAlive() && m.getTags().contains(MUTATED)).size();
-            if (!level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) s.heartHealth[i] = 0;
+            if (!isHeart(level.getBlockState(pos))) s.heartHealth[i] = 0;
             else if (attackers > 0) {
                 s.heartHealth[i] -= Math.min(6, attackers);
                 for (ServerPlayer p : server.getPlayerList().getPlayers()) {
@@ -676,8 +733,9 @@ public final class Infection {
                 s.heartHealth[i] = Math.min(heartHealth(s), s.heartHealth[i] + rank(s, 1));
             }
             if (s.heartHealth[i] > 0) continue;
-            if (level.getBlockState(pos).is(Blocks.RESPAWN_ANCHOR)) level.removeBlock(pos, false);
+            if (isHeart(level.getBlockState(pos))) level.removeBlock(pos, false);
             s.hearts[i] = 0;
+            Trials.heartLost(s);
             if (heartCount(s) > 0) {
                 broadcast(server, "A heart has been destroyed!");
             } else {
@@ -689,7 +747,7 @@ public final class Infection {
         }
     }
 
-    private static <T extends Mob> void spawn(ServerLevel level, HordeState s, ServerPlayer target,
+    static <T extends Mob> void spawn(ServerLevel level, HordeState s, ServerPlayer target,
                                               EntityType<T> type, int stage, String name) {
         RandomSource random = level.getRandom();
         for (int attempt = 0; attempt < 16; attempt++) {
@@ -747,6 +805,7 @@ public final class Infection {
             s.infectionWon = true;
             title(server, "VICTORY");
             broadcast(server, "The world belongs to the infection. You beat the hardest mode!");
+            Trials.won(server, s);
             return;
         }
         if (percent / 25 <= s.infectionStage) return;

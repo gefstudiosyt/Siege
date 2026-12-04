@@ -90,7 +90,7 @@ public final class NightSiege implements ModInitializer {
     /** Server to client: show the main menu. info is text lines, flags are the switches. */
     public record OpenMenu(String info, int flags, int day) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
-        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22;
+        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22, TRIALS = 1 << 23, TRUE_OVERLORD = 1 << 24;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
                 new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
@@ -116,6 +116,7 @@ public final class NightSiege implements ModInitializer {
         Rooms.register();
         Extras.register();
         Perks.register();
+        Trials.register();
         Wasteland.register();
         Infection.register();
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -276,6 +277,12 @@ public final class NightSiege implements ModInitializer {
                                 reply(ctx.getSource(), WeakPoints.report(ctx.getSource().getServer()))))
                         .then(Commands.literal("tracker").executes(ctx ->
                                 reply(ctx.getSource(), Perks.tracker(ctx.getSource().getPlayerOrException()))))
+                        .then(Commands.literal("trial").requires(NightSiege::mayControl)
+                                .executes(ctx -> reply(ctx.getSource(), Trials.status(ctx.getSource().getServer())))
+                                .then(Commands.argument("which", StringArgumentType.word())
+                                        .executes(ctx -> reply(ctx.getSource(), Trials.start(
+                                                ctx.getSource().getServer(),
+                                                StringArgumentType.getString(ctx, "which"))))))
                         .then(Commands.literal("pause").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), Extras.togglePause(ctx.getSource().getServer()))))
                         .then(Commands.literal("records").executes(ctx ->
@@ -625,7 +632,10 @@ public final class NightSiege implements ModInitializer {
             info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence
                     + (s.overlordMode ? "\n" + Infection.upgradeStatus(s) : "");
         }
+        if (s.trial > 0) info += "\nTRIAL " + s.trial + ": " + Trials.name(s.trial);
         int flags = (s.paused ? OpenMenu.PAUSED : 0)
+                | (s.overlordWon ? OpenMenu.TRIALS : 0) | (s.trueOverlord ? OpenMenu.TRUE_OVERLORD : 0)
+                | (s.trialsDone << 25)
                 | (s.infection && !s.overlordMode ? OpenMenu.INFECTION : 0)
                 | (s.infection && s.overlordMode ? OpenMenu.OVERLORD : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
@@ -818,7 +828,8 @@ public final class NightSiege implements ModInitializer {
             "--- Survivors and weather (Apocalypse) ---",
             "Right-click a stranded survivor to send them to your base.",
             "/horde weakpoints - check your base design (Apocalypse)",
-            "/horde guide, records, pause",
+            "/horde guide, records, pause, tracker",
+            "/horde trial <1-10> or stop (unlocks after you beat Overlord)",
             "--- Rooms (Apocalypse) ---",
             "Build a roofed room near your base, then use the Rooms tab in the menu.",
             "Right-click a room's station to use it. The radio is in the Radio Room.",

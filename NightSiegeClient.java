@@ -26,6 +26,7 @@ public final class NightSiegeClient implements ClientModInitializer {
     private static final class MenuScreen extends Screen {
         private static final int WIDTH = 318, HEIGHT = 232;
         private static final String[] TABS = {"Game", "Base", "Apoc", "Rooms", "Infect", "Test"};
+        private static final String[] TRIAL_TABS = {"Game", "Base", "Apoc", "Rooms", "Infect", "Test", "Trials"};
         private static int tab;
         private static int testDay;
         private final NightSiege.OpenMenu data;
@@ -53,12 +54,14 @@ public final class NightSiegeClient implements ClientModInitializer {
         @Override
         protected void init() {
             cell = 0;
-            for (int i = 0; i < TABS.length; i++) {
+            String[] tabs = flag(NightSiege.OpenMenu.TRIALS) ? TRIAL_TABS : TABS;
+            if (tab >= tabs.length) tab = 0;
+            for (int i = 0; i < tabs.length; i++) {
                 int index = i;
-                Button button = Button.builder(Component.literal(TABS[i]), b -> {
+                Button button = Button.builder(Component.literal(tabs[i]), b -> {
                     tab = index;
                     rebuildWidgets();
-                }).bounds(left() + 4 + i * 52, top() + 20, 50, 18).build();
+                }).bounds(left() + 4 + i * 45, top() + 20, 43, 18).build();
                 button.active = tab != i;
                 addRenderableWidget(button);
             }
@@ -136,6 +139,14 @@ public final class NightSiegeClient implements ClientModInitializer {
                         stay("Up: " + name, "horde overlord upgrade " + name);
                     }
                 }
+                case 6 -> {
+                    int done = (data.flags() >> 25) & 15;
+                    int shown = done >= 10 ? 11 : 10;
+                    for (int n = 1; n <= shown; n++) {
+                        leave((n <= done ? "\u2714 " : "") + n + " " + Trials.shortName(n), "horde trial " + n);
+                    }
+                    leave("Leave trial", "horde trial stop");
+                }
                 default -> {
                     int[] steps = {-10, -1, 1, 10};
                     for (int i = 0; i < steps.length; i++) {
@@ -211,6 +222,13 @@ public final class NightSiegeClient implements ClientModInitializer {
             if (tab == 5) return;
             int y = top() + (tab == 1 ? 164 : 124);
             String text = data.info();
+            if (tab == 6) {
+                int done = (data.flags() >> 25) & 15;
+                int next = Math.min(done + 1, 11);
+                text = done >= 11 ? "All trials beaten. You are the Infection God."
+                        : "Next: " + Trials.name(next) + ". " + Trials.desc(next)
+                        + " Each trial needs two presses to start.";
+            }
             if (tab == 3) {
                 text = flag(NightSiege.OpenMenu.APOCALYPSE)
                         ? "Build a roofed room near your base. Stand inside, face an empty spot and "
