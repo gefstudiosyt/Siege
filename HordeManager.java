@@ -87,6 +87,10 @@ public final class HordeManager {
 
         HordeState s = HordeState.get(server);
         Supply.tick(server, s);
+        if (s.paused) {
+            Infection.hideBar();
+            return;
+        }
         if (server.overworld().getDifficulty() == Difficulty.PEACEFUL) {
             s.hordes.forEach(h -> h.bar.removeAllPlayers());
             return;
@@ -113,6 +117,7 @@ public final class HordeManager {
         if (++ticks % 20 != 0) return;
         Infection.tick(server, s, players);
         Missions.tick(server, s, players);
+        Extras.tick(server, s, players);
         Infected.tick(server, s, players);
         Rooms.tick(server, s, players);
         Wasteland.tick(server, s, players);
@@ -141,6 +146,7 @@ public final class HordeManager {
                     Base.onWaveWon(server, s, h, members(h, players));
                 }
                 Rooms.onWaveWon(s);
+                Extras.onWaveWon(s, members(h, players));
                 if (s.supplyMode) {
                     for (UUID id : h.players) s.owed.computeIfAbsent(id, k -> new ArrayList<>()).add(h.day);
                 }

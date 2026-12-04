@@ -90,7 +90,7 @@ public final class NightSiege implements ModInitializer {
     /** Server to client: show the main menu. info is text lines, flags are the switches. */
     public record OpenMenu(String info, int flags, int day) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
-        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21;
+        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
                 new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
@@ -114,6 +114,7 @@ public final class NightSiege implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(OpenMenu.TYPE, OpenMenu.CODEC);
         Infected.register();
         Rooms.register();
+        Extras.register();
         Wasteland.register();
         Infection.register();
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -272,6 +273,16 @@ public final class NightSiege implements ModInitializer {
                                 reply(ctx.getSource(), Wasteland.testWeather(ctx.getSource().getServer()))))
                         .then(Commands.literal("weakpoints").executes(ctx ->
                                 reply(ctx.getSource(), WeakPoints.report(ctx.getSource().getServer()))))
+                        .then(Commands.literal("pause").requires(NightSiege::mayControl).executes(ctx ->
+                                reply(ctx.getSource(), Extras.togglePause(ctx.getSource().getServer()))))
+                        .then(Commands.literal("records").executes(ctx ->
+                                reply(ctx.getSource(), Extras.records(ctx.getSource().getServer()))))
+                        .then(Commands.literal("guide").executes(ctx -> {
+                            for (String line : Extras.guide()) {
+                                ctx.getSource().sendSuccess(() -> Component.literal(line), false);
+                            }
+                            return 1;
+                        }))
                         .then(Commands.literal("room").requires(NightSiege::mayControl)
                                 .then(Commands.argument("name", StringArgumentType.word())
                                         .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
@@ -611,7 +622,8 @@ public final class NightSiege implements ModInitializer {
             info += "\nINFECTION " + Infection.percent(s) + "%  |  Essence: " + s.essence
                     + (s.overlordMode ? "\n" + Infection.upgradeStatus(s) : "");
         }
-        int flags = (s.infection && !s.overlordMode ? OpenMenu.INFECTION : 0)
+        int flags = (s.paused ? OpenMenu.PAUSED : 0)
+                | (s.infection && !s.overlordMode ? OpenMenu.INFECTION : 0)
                 | (s.infection && s.overlordMode ? OpenMenu.OVERLORD : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)
                 | (s.oritechBase ? OpenMenu.ORITECH : 0);
@@ -803,6 +815,7 @@ public final class NightSiege implements ModInitializer {
             "--- Survivors and weather (Apocalypse) ---",
             "Right-click a stranded survivor to send them to your base.",
             "/horde weakpoints - check your base design (Apocalypse)",
+            "/horde guide, records, pause",
             "--- Rooms (Apocalypse) ---",
             "Build a roofed room near your base, then use the Rooms tab in the menu.",
             "Right-click a room's station to use it. The radio is in the Radio Room.",

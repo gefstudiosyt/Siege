@@ -86,6 +86,8 @@ public final class HordeState extends SavedData {
     public boolean infection, infectionWon;
     /** Infection mode with upgrades, powers, minions and Purifiers. */
     public boolean overlordMode;
+    public boolean paused;
+    public int hordesWon, totalKills, streak, bestStreak, forecastDay;
     /** Rescued survivors per job. weather: 0 calm, 1 acid rain, 2 toxic fog, 3 heat wave. */
     public final int[] survivors = new int[4];
     public int weather, weatherDay, morningDay;
@@ -162,6 +164,12 @@ public final class HordeState extends SavedData {
         s.morningDay = tag.getInt("morningDay");
         s.infectionWon = tag.getBoolean("infectionWon");
         s.overlordMode = tag.getBoolean("overlordMode");
+        s.paused = tag.getBoolean("paused");
+        s.hordesWon = tag.getInt("hordesWon");
+        s.totalKills = tag.getInt("totalKills");
+        s.streak = tag.getInt("streak");
+        s.bestStreak = tag.getInt("bestStreak");
+        s.forecastDay = tag.getInt("forecastDay");
         long[] savedHearts = tag.getLongArray("hearts");
         System.arraycopy(savedHearts, 0, s.hearts, 0, Math.min(savedHearts.length, s.hearts.length));
         int[] savedHealth = tag.getIntArray("heartHealth");
@@ -254,6 +262,12 @@ public final class HordeState extends SavedData {
         tag.putInt("morningDay", morningDay);
         tag.putBoolean("infectionWon", infectionWon);
         tag.putBoolean("overlordMode", overlordMode);
+        tag.putBoolean("paused", paused);
+        tag.putInt("hordesWon", hordesWon);
+        tag.putInt("totalKills", totalKills);
+        tag.putInt("streak", streak);
+        tag.putInt("bestStreak", bestStreak);
+        tag.putInt("forecastDay", forecastDay);
         tag.putLongArray("hearts", hearts.clone());
         tag.putIntArray("heartHealth", heartHealth.clone());
         tag.putIntArray("heartRadius", heartRadius.clone());

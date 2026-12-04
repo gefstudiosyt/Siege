@@ -445,6 +445,10 @@ public final class Infection {
         return "Infection is now " + percent(s) + "%.";
     }
 
+    static void hideBar() {
+        BAR.removeAllPlayers();
+    }
+
     /** Every tick. */
     static void climb() {
         for (Mob mob : ACTIVE) if (mob.isAlive()) Mutations.climb(mob);

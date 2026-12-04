@@ -71,7 +71,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     stay("Mode: " + (apocalypse ? "APOCALYPSE" : "Normal"), "horde apocalypse");
                     stay("Supply only: " + onOff(NightSiege.OpenMenu.SUPPLY), "horde supply");
                     leave("Status", "horde status");
-                    leave("Help", "horde help");
+                    leave("Guide", "horde guide");
                     // Starting takes two presses; the server explains in chat.
                     leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
                     leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
@@ -80,6 +80,9 @@ public final class NightSiegeClient implements ClientModInitializer {
                     stay("Normal", "horde difficulty normal");
                     stay("Hard", "horde difficulty hard");
                     stay("Nightmare", "horde difficulty nightmare");
+                    stay(flag(NightSiege.OpenMenu.PAUSED) ? "RESUME" : "Pause", "horde pause");
+                    leave("Records", "horde records");
+                    leave("Command list", "horde help");
                 }
                 case 1 -> {
                     leave("Place base here", "horde base place");
