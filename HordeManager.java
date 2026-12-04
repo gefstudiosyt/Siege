@@ -118,6 +118,7 @@ public final class HordeManager {
         Infection.tick(server, s, players);
         Missions.tick(server, s, players);
         Extras.tick(server, s, players);
+        Perks.tick(server, s, players);
         Infected.tick(server, s, players);
         Rooms.tick(server, s, players);
         Wasteland.tick(server, s, players);

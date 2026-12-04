@@ -82,6 +82,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     stay("Nightmare", "horde difficulty nightmare");
                     stay(flag(NightSiege.OpenMenu.PAUSED) ? "RESUME" : "Pause", "horde pause");
                     leave("Records", "horde records");
+                    leave("Horde tracker", "horde tracker");
                     leave("Command list", "horde help");
                 }
                 case 1 -> {

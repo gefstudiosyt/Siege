@@ -115,6 +115,7 @@ public final class NightSiege implements ModInitializer {
         Infected.register();
         Rooms.register();
         Extras.register();
+        Perks.register();
         Wasteland.register();
         Infection.register();
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
@@ -273,6 +274,8 @@ public final class NightSiege implements ModInitializer {
                                 reply(ctx.getSource(), Wasteland.testWeather(ctx.getSource().getServer()))))
                         .then(Commands.literal("weakpoints").executes(ctx ->
                                 reply(ctx.getSource(), WeakPoints.report(ctx.getSource().getServer()))))
+                        .then(Commands.literal("tracker").executes(ctx ->
+                                reply(ctx.getSource(), Perks.tracker(ctx.getSource().getPlayerOrException()))))
                         .then(Commands.literal("pause").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), Extras.togglePause(ctx.getSource().getServer()))))
                         .then(Commands.literal("records").executes(ctx ->
