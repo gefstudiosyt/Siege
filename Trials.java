@@ -51,7 +51,7 @@ public final class Trials {
             new Def("Fragile Roots", "Hearts have half the health and a short reach. Losing one hurts.",
                     10, 0.5, 0.6, 1, 0, 0, 0, 0, 1, 8, 25, 48, false),
             new Def("Essence Crisis", "Essence is very hard to get. Every upgrade and minion matters.",
-                    10, 1, 1, 0.3, 0, 0, 0, 0, 1, 8, 25, 48, false),
+                    10, 1, 1, 0.2, 0, 0, 0, 0, 1, 8, 25, 48, false),
             new Def("Mutation Nightmare", "Mutations are far deadlier, and the favoured kind changes over the days.",
                     15, 1, 1, 1, 2, 0, 0, 0, 1, 8, 25, 48, false),
             new Def("Purifier War", "Purifiers hunt your hearts and fight your minions.",
@@ -62,13 +62,13 @@ public final class Trials {
                     15, 1, 1, 1, 0, 1, 2, 0, 1, 8, 25, 48, false),
             new Def("Broken Hive", "Hearts must be far apart, and losing one isolates the others.",
                     20, 1, 1, 1, 0, 1, 0, 0, 3, 8, 40, 96, false),
-            new Def("World Erasure", "An all-out purge: stronger purifiers, less Essence. You have 25 days.",
-                    10, 0.8, 0.8, 0.5, 2, 3, 2, 25, 1, 8, 40, 48, false),
+            new Def("World Erasure", "An all-out purge: stronger purifiers, less Essence. You have 20 days.",
+                    10, 0.8, 0.8, 0.35, 2, 3, 2, 20, 1, 8, 40, 48, false),
             new Def("God of the Plague", "Everything at once. One very weak heart, almost no Essence, a final enemy "
-                    + "that hunts your hearts. You have 30 days.",
-                    0, 0.3, 0.7, 0.25, 3, 4, 3, 30, 1, 3, 60, 48, true),
-            new Def("The Infection God", "The secret trial. Nothing is spared. You have 25 days.",
-                    0, 0.25, 0.6, 0.2, 4, 5, 3, 25, 3, 3, 80, 64, true)};
+                    + "that hunts your hearts. You have 24 days.",
+                    0, 0.3, 0.7, 0.15, 3, 4, 3, 24, 1, 3, 60, 48, true),
+            new Def("The Infection God", "The secret trial. Nothing is spared. You have 20 days.",
+                    0, 0.25, 0.6, 0.1, 4, 5, 3, 20, 3, 3, 80, 64, true)};
 
     private static final String[] SHORT = {"Outbreak", "Roots", "Crisis", "Mutation", "Purifier", "Hearts",
             "Cleansing", "Hive", "Erasure", "Plague God", "Infection God"};
@@ -159,7 +159,7 @@ public final class Trials {
     static void empower(ServerLevel level, Mob mob) {
         if (def(HordeState.get(level.getServer())) == null) return;
         AttributeInstance health = mob.getAttribute(Attributes.MAX_HEALTH);
-        if (health != null) health.setBaseValue(health.getBaseValue() * 1.25);
+        if (health != null) health.setBaseValue(health.getBaseValue() * (1.25 + 0.1 * HordeState.get(level.getServer()).trial));
         if (mob instanceof Zombie && !mob.hasCustomName()) mob.setCustomName(Component.literal("Ash Zombie"));
     }
 
@@ -343,7 +343,7 @@ public final class Trials {
             ServerPlayer target = players.get(level.getRandom().nextInt(players.size()));
             int present = level.getEntitiesOfClass(Mob.class, target.getBoundingBox().inflate(96),
                     m -> m.isAlive() && m.getTags().contains(Infection.PURIFIER)).size();
-            if (seconds % Math.max(20, 90 - 15 * d.purifiers) == 0 && present < 1 + d.purifiers) {
+            if (seconds % Math.max(15, 75 - 12 * d.purifiers) == 0 && present < 2 + d.purifiers) {
                 Infection.newPurifier(level, s, target);
             }
             if (d.purifiers >= 2) hunt(level, s, players, Infection.PURIFIER, 3);
@@ -352,7 +352,7 @@ public final class Trials {
             ServerPlayer target = players.get(level.getRandom().nextInt(players.size()));
             boolean present = !level.getEntitiesOfClass(Mob.class, target.getBoundingBox().inflate(128),
                     m -> m.isAlive() && m.getTags().contains(SLAYER)).isEmpty();
-            if (!present && seconds % 120 == 0) {
+            if (!present && seconds % 90 == 0) {
                 Infection.spawn(level, s, target, EntityType.RAVAGER, 3, "The Plague Slayer");
                 for (Mob m : level.getEntitiesOfClass(Mob.class, target.getBoundingBox().inflate(64),
                         mob -> mob.hasCustomName() && "The Plague Slayer".equals(mob.getCustomName().getString()))) {
@@ -363,7 +363,7 @@ public final class Trials {
                 }
                 broadcast(server, "The Plague Slayer is hunting your hearts!");
             }
-            hunt(level, s, players, SLAYER, 8);
+            hunt(level, s, players, SLAYER, 12);
         }
     }
 
@@ -419,7 +419,7 @@ public final class Trials {
             level.sendParticles(ParticleTypes.END_ROD, pos.getX() + 0.5, pos.getY() + 1.5, pos.getZ() + 0.5,
                     8, 0.3, 1.0, 0.3, 0.02);
         }
-        if (alive >= d.stations || seconds % 45 != 0) return;
+        if (alive >= d.stations || seconds % 30 != 0) return;
         long heart = 0;
         for (long h : s.hearts) if (h != 0) heart = h;
         if (heart == 0) return;
