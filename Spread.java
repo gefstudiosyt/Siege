@@ -29,8 +29,8 @@ public final class Spread {
 
     static double heartMult(HordeState s) {
         double v = switch (mode(s)) {
-            case 1 -> 0.6;
-            case 2 -> 0.4;
+            case 1 -> 0.4;
+            case 2 -> 0.35;
             default -> 1.0;
         };
         return hard(s) ? v * 0.75 : v;
@@ -46,33 +46,40 @@ public final class Spread {
 
     static double spread(HordeState s) {
         double v = switch (mode(s)) {
-            case 1 -> 1.5;
-            case 2 -> 2.5;
+            case 1 -> 1.2;
+            case 2 -> 2.0;
             default -> 1.0;
         };
         return hard(s) ? v * 0.85 : v;
     }
 
     static int essence(HordeState s, int base, RandomSource random) {
-        return hard(s) ? (int) Math.floor(base * 0.6 + random.nextDouble()) : base;
+        double factor = switch (mode(s)) {
+            case 1 -> 0.7;
+            case 2 -> 0.8;
+            default -> 1.0;
+        };
+        if (hard(s)) factor *= 0.6;
+        return factor == 1.0 ? base : (int) Math.floor(base * factor + random.nextDouble());
     }
 
     static int mutation(HordeState s) {
-        return hard(s) ? 2 : 0;
+        return (hard(s) ? 2 : 0) + (mode(s) == 0 ? 0 : 1);
     }
 
     static int maxHearts(HordeState s) {
         return switch (mode(s)) {
-            case 1 -> hard(s) ? 3 : 4;
-            case 2 -> 3;
+            case 1 -> hard(s) ? 2 : 3;
+            // The stronger your base, the more rifts you can hold open.
+            case 2 -> Math.max(1, Math.min(3, 1 + s.baseLevel / 3));
             default -> 8;
         };
     }
 
     static int cost(HordeState s) {
         return switch (mode(s)) {
-            case 1 -> hard(s) ? 30 : 20;
-            case 2 -> hard(s) ? 25 : 15;
+            case 1 -> hard(s) ? 40 : 30;
+            case 2 -> hard(s) ? 35 : 25;
             default -> 25;
         };
     }
@@ -102,16 +109,31 @@ public final class Spread {
         s.hardSpread = wantsHard;
         s.setDirty();
         return switch (mode) {
-            case 1 -> "PORTAL: you can only spread by building Nether portals." + (wantsHard ? " (hard)" : "");
-            case 2 -> "RIFT: open rifts in the ground. Each spreads fast, then collapses." + (wantsHard ? " (hard)" : "");
+            case 1 -> "PORTAL (hard): you can only spread by building Nether portals, and they are fragile." + (wantsHard ? " (hard)" : "");
+            case 2 -> "RIFT: needs your base. Open rifts near it; each spreads fast, then collapses." + (wantsHard ? " (hard)" : "");
             default -> "HEART: spread from Infection Hearts." + (wantsHard ? " (hard)" : "");
         };
+    }
+
+    /** Rifts last longer the more your base has evolved. */
+    private static int riftSeconds(HordeState s) {
+        return (hard(s) ? 60 : 75) + 8 * s.baseLevel;
+    }
+
+    /** Rift mode works from your base: rifts open only within 64 blocks of it. Returns a refusal or null. */
+    static String check(HordeState s, BlockPos pos) {
+        if (mode(s) != 2) return null;
+        if (!s.baseMode || s.baseLevel == 0) {
+            return "Rift mode needs your base. Turn on base mode and place a base first.";
+        }
+        if (!pos.closerThan(BlockPos.of(s.basePos), 64)) return "Rifts can only open within 64 blocks of your base.";
+        return null;
     }
 
     static String planted(HordeState s) {
         return switch (mode(s)) {
             case 1 -> "Portal built. Defend it!";
-            case 2 -> "A rift tears open. It will collapse in " + (hard(s) ? 80 : 120) + " seconds.";
+            case 2 -> "A rift tears open. It will collapse in " + riftSeconds(s) + " seconds.";
             default -> "Heart planted. Defend it!";
         };
     }
@@ -142,7 +164,7 @@ public final class Spread {
                         }
                     }
                 }
-                s.heartTimer[slot] = hard(s) ? 80 : 120;
+                s.heartTimer[slot] = riftSeconds(s);
             }
             default -> level.setBlock(pos, (s.trueOverlord ? Blocks.CRYING_OBSIDIAN : Blocks.RESPAWN_ANCHOR)
                     .defaultBlockState(), 3);

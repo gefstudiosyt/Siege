@@ -440,6 +440,8 @@ public final class Infection {
         if (free < 0 || heartCount(s) >= Trials.maxHearts(s)) {
             return "You already have the most hearts allowed (" + Math.min(MAX_HEARTS, Trials.maxHearts(s)) + ").";
         }
+        String refusal = Spread.check(s, pos);
+        if (refusal != null) return refusal;
         int cost = Trials.heartCost(s, heartCount(s) == 0);
         if (s.essence < cost) return "A new heart needs " + cost + " essence. Kill mutants to get it.";
         s.essence -= cost;
