@@ -97,37 +97,37 @@ public final class Trials {
 
     static double heartMult(HordeState s) {
         Def d = def(s);
-        return d == null ? 1 : d.heart;
+        return d == null ? Spread.heartMult(s) : d.heart;
     }
 
     static double radius(HordeState s) {
         Def d = def(s);
-        return d == null ? 1 : d.radius;
+        return d == null ? Spread.radius(s) : d.radius;
     }
 
     static int essence(HordeState s, int base, RandomSource random) {
         Def d = def(s);
-        return d == null ? base : (int) Math.floor(base * d.essence + random.nextDouble());
+        return d == null ? Spread.essence(s, base, random) : (int) Math.floor(base * d.essence + random.nextDouble());
     }
 
     static int mutation(HordeState s) {
         Def d = def(s);
-        return d == null ? 0 : d.mutation;
+        return d == null ? Spread.mutation(s) : d.mutation;
     }
 
     static int maxHearts(HordeState s) {
         Def d = def(s);
-        return d == null ? 8 : d.maxHearts;
+        return d == null ? Spread.maxHearts(s) : d.maxHearts;
     }
 
     static int heartCost(HordeState s, boolean first) {
         Def d = def(s);
-        return first ? 0 : d == null ? 25 : d.heartCost;
+        return first ? 0 : d == null ? Spread.cost(s) : d.heartCost;
     }
 
     static int spacing(HordeState s) {
         Def d = def(s);
-        return d == null ? 48 : d.spacing;
+        return d == null ? Spread.spacing(s) : d.spacing;
     }
 
     private static int stationsAlive(HordeState s) {
@@ -139,7 +139,7 @@ public final class Trials {
     /** How strongly the infection spreads right now, from 0 to 1. */
     static double spread(HordeState s, int hearts) {
         Def d = def(s);
-        if (d == null) return 1;
+        if (d == null) return Spread.spread(s);
         double factor = Math.max(0.2, 1 - s.spreadLoss / 100.0);
         if (d.minHearts > 1) factor *= Math.min(1.0, hearts / (double) d.minHearts);
         if (stationsAlive(s) > 0) factor *= 0.35;
@@ -257,6 +257,7 @@ public final class Trials {
 
     /** Called when the infection reaches 100 percent. */
     static void won(MinecraftServer server, HordeState s) {
+        if (s.trial == 0) Spread.won(server, s);
         if (s.trial == 0) {
             if (s.overlordMode && !s.overlordWon) {
                 s.overlordWon = true;

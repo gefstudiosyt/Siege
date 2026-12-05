@@ -128,7 +128,20 @@ public final class NightSiegeClient implements ClientModInitializer {
                 case 4 -> {
                     leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
                     leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
-                    leave("Plant heart", "horde heart");
+                    int spread = data.spread();
+                    int how = spread & 3;
+                    boolean harder = (spread & 4) != 0;
+                    leave(how == 0 ? "Plant heart" : how == 1 ? "Build portal" : "Open rift", "horde heart");
+                    String[] ways = {"Heart", "Portal", "Rift"};
+                    for (int i = 0; i < 3; i++) {
+                        stay((how == i && !harder ? "> " : "") + ways[i], "horde spread " + ways[i].toLowerCase());
+                    }
+                    if ((spread & 8) != 0) {
+                        for (int i = 0; i < 3; i++) {
+                            stay((how == i && harder ? "> " : "") + ways[i] + " +",
+                                    "horde spread " + ways[i].toLowerCase() + "_hard");
+                        }
+                    }
                     // Powers and upgrades belong to Overlord mode only.
                     if (!flag(NightSiege.OpenMenu.OVERLORD)) return;
                     leave("Summon minion", "horde overlord summon");
@@ -220,7 +233,7 @@ public final class NightSiegeClient implements ClientModInitializer {
             g.drawString(font, "NIGHT SIEGE", left() + 8, top() + 6, 0xFFF2D67A);
             // The testing tab is full of buttons, so it has no status text.
             if (tab == 5) return;
-            int y = top() + (tab == 1 ? 164 : 124);
+            int y = top() + Math.max(124, 46 + (cell + 2) / 3 * 20);
             String text = data.info();
             if (tab == 6) {
                 int done = (data.flags() >> 25) & 15;

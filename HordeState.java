@@ -89,6 +89,10 @@ public final class HordeState extends SavedData {
     public boolean paused;
     /** Trials: unlocked by beating Overlord. trial is the running one (0 = none). */
     public boolean overlordWon, trueOverlord;
+    /** How the infection spreads: 0 heart, 1 portal, 2 rift. Harder versions unlock after the first win. */
+    public int spreadMode;
+    public boolean hardSpread, spreadRevealed;
+    public final int[] heartTimer = new int[8];
     public int trial, trialsDone, trialDeadline, spreadLoss;
     public final long[] stations = new long[3];
     public int hordesWon, totalKills, streak, bestStreak, forecastDay;
@@ -170,6 +174,11 @@ public final class HordeState extends SavedData {
         s.overlordMode = tag.getBoolean("overlordMode");
         s.paused = tag.getBoolean("paused");
         s.overlordWon = tag.getBoolean("overlordWon");
+        s.spreadMode = tag.getInt("spreadMode");
+        s.hardSpread = tag.getBoolean("hardSpread");
+        s.spreadRevealed = tag.getBoolean("spreadRevealed");
+        int[] savedTimers = tag.getIntArray("heartTimer");
+        System.arraycopy(savedTimers, 0, s.heartTimer, 0, Math.min(savedTimers.length, s.heartTimer.length));
         s.trueOverlord = tag.getBoolean("trueOverlord");
         s.trial = tag.getInt("trial");
         s.trialsDone = tag.getInt("trialsDone");
@@ -276,6 +285,10 @@ public final class HordeState extends SavedData {
         tag.putBoolean("overlordMode", overlordMode);
         tag.putBoolean("paused", paused);
         tag.putBoolean("overlordWon", overlordWon);
+        tag.putInt("spreadMode", spreadMode);
+        tag.putBoolean("hardSpread", hardSpread);
+        tag.putBoolean("spreadRevealed", spreadRevealed);
+        tag.putIntArray("heartTimer", heartTimer.clone());
         tag.putBoolean("trueOverlord", trueOverlord);
         tag.putInt("trial", trial);
         tag.putInt("trialsDone", trialsDone);

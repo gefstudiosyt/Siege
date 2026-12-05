@@ -88,7 +88,7 @@ public final class NightSiege implements ModInitializer {
     }
 
     /** Server to client: show the main menu. info is text lines, flags are the switches. */
-    public record OpenMenu(String info, int flags, int day) implements CustomPacketPayload {
+    public record OpenMenu(String info, int flags, int day, int spread) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
         public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22, TRIALS = 1 << 23, TRUE_OVERLORD = 1 << 24;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
@@ -98,8 +98,9 @@ public final class NightSiege implements ModInitializer {
                     buf.writeUtf(v.info);
                     buf.writeVarInt(v.flags);
                     buf.writeVarInt(v.day);
+                    buf.writeVarInt(v.spread);
                 },
-                buf -> new OpenMenu(buf.readUtf(), buf.readVarInt(), buf.readVarInt()));
+                buf -> new OpenMenu(buf.readUtf(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt()));
 
         @Override
         public CustomPacketPayload.Type<? extends CustomPacketPayload> type() {
@@ -283,6 +284,11 @@ public final class NightSiege implements ModInitializer {
                                         .executes(ctx -> reply(ctx.getSource(), Trials.start(
                                                 ctx.getSource().getServer(),
                                                 StringArgumentType.getString(ctx, "which"))))))
+                        .then(Commands.literal("spread").requires(NightSiege::mayControl)
+                                .then(Commands.argument("how", StringArgumentType.word())
+                                        .executes(ctx -> reply(ctx.getSource(), Spread.choose(
+                                                ctx.getSource().getServer(),
+                                                StringArgumentType.getString(ctx, "how"))))))
                         .then(Commands.literal("pause").requires(NightSiege::mayControl).executes(ctx ->
                                 reply(ctx.getSource(), Extras.togglePause(ctx.getSource().getServer()))))
                         .then(Commands.literal("records").executes(ctx ->
@@ -642,7 +648,8 @@ public final class NightSiege implements ModInitializer {
                 | (s.oritechBase ? OpenMenu.ORITECH : 0);
         // Bits 5 and up mark which rooms are built.
         for (int i = 0; i < s.rooms.length; i++) if (s.rooms[i] != 0) flags |= 32 << i;
-        ServerPlayNetworking.send(player, new OpenMenu(info, flags, HordeManager.currentDay(player.server)));
+        ServerPlayNetworking.send(player, new OpenMenu(info, flags, HordeManager.currentDay(player.server),
+                s.spreadMode | (s.hardSpread ? 4 : 0) | (s.spreadRevealed ? 8 : 0)));
     }
 
     private static final int MODE_SLOT = 3;
@@ -830,6 +837,7 @@ public final class NightSiege implements ModInitializer {
             "/horde weakpoints - check your base design (Apocalypse)",
             "/horde guide, records, pause, tracker",
             "/horde trial <1-10> or stop (unlocks after you beat Overlord)",
+            "/horde spread heart, portal or rift (before planting; harder ones unlock later)",
             "--- Rooms (Apocalypse) ---",
             "Build a roofed room near your base, then use the Rooms tab in the menu.",
             "Right-click a room's station to use it. The radio is in the Radio Room.",

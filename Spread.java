@@ -1,0 +1,203 @@
+package dev.nightsiege;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.NetherPortalBlock;
+
+/**
+ * How the infection spreads: from Hearts, from Nether Portals you build, or from timed Rifts you open.
+ * Beating any of them reveals harder versions of all three.
+ */
+public final class Spread {
+    public static final String[] NAMES = {"Heart", "Portal", "Rift"};
+    private static int seconds;
+
+    static int mode(HordeState s) {
+        return s.trial == 0 ? s.spreadMode : 0;
+    }
+
+    private static boolean hard(HordeState s) {
+        return s.trial == 0 && s.hardSpread;
+    }
+
+    static double heartMult(HordeState s) {
+        double v = switch (mode(s)) {
+            case 1 -> 0.6;
+            case 2 -> 0.4;
+            default -> 1.0;
+        };
+        return hard(s) ? v * 0.75 : v;
+    }
+
+    static double radius(HordeState s) {
+        return switch (mode(s)) {
+            case 1 -> 1.2;
+            case 2 -> 1.5;
+            default -> 1.0;
+        };
+    }
+
+    static double spread(HordeState s) {
+        double v = switch (mode(s)) {
+            case 1 -> 1.5;
+            case 2 -> 2.5;
+            default -> 1.0;
+        };
+        return hard(s) ? v * 0.85 : v;
+    }
+
+    static int essence(HordeState s, int base, RandomSource random) {
+        return hard(s) ? (int) Math.floor(base * 0.6 + random.nextDouble()) : base;
+    }
+
+    static int mutation(HordeState s) {
+        return hard(s) ? 2 : 0;
+    }
+
+    static int maxHearts(HordeState s) {
+        return switch (mode(s)) {
+            case 1 -> hard(s) ? 3 : 4;
+            case 2 -> 3;
+            default -> 8;
+        };
+    }
+
+    static int cost(HordeState s) {
+        return switch (mode(s)) {
+            case 1 -> hard(s) ? 30 : 20;
+            case 2 -> hard(s) ? 25 : 15;
+            default -> 25;
+        };
+    }
+
+    static int spacing(HordeState s) {
+        return switch (mode(s)) {
+            case 1 -> 32;
+            case 2 -> 24;
+            default -> 48;
+        };
+    }
+
+    /** Picks how to spread. Names: heart, portal, rift, and the same with _hard once revealed. */
+    public static String choose(MinecraftServer server, String name) {
+        HordeState s = HordeState.get(server);
+        if (s.trial > 0) return "A trial is running. Use /horde trial stop first.";
+        for (long heart : s.hearts) {
+            if (heart != 0) return "Change this before you plant your first heart or portal.";
+        }
+        boolean wantsHard = name.endsWith("_hard");
+        String base = wantsHard ? name.substring(0, name.length() - 5) : name;
+        int mode = -1;
+        for (int i = 0; i < NAMES.length; i++) if (NAMES[i].equalsIgnoreCase(base)) mode = i;
+        if (mode < 0) return "Choose heart, portal or rift.";
+        if (wantsHard && !s.spreadRevealed) return "That is not unlocked yet.";
+        s.spreadMode = mode;
+        s.hardSpread = wantsHard;
+        s.setDirty();
+        return switch (mode) {
+            case 1 -> "PORTAL: you can only spread by building Nether portals." + (wantsHard ? " (hard)" : "");
+            case 2 -> "RIFT: open rifts in the ground. Each spreads fast, then collapses." + (wantsHard ? " (hard)" : "");
+            default -> "HEART: spread from Infection Hearts." + (wantsHard ? " (hard)" : "");
+        };
+    }
+
+    static String planted(HordeState s) {
+        return switch (mode(s)) {
+            case 1 -> "Portal built. Defend it!";
+            case 2 -> "A rift tears open. It will collapse in " + (hard(s) ? 80 : 120) + " seconds.";
+            default -> "Heart planted. Defend it!";
+        };
+    }
+
+    /** Builds the heart, portal or rift at pos for the given slot. */
+    static void place(ServerLevel level, BlockPos pos, HordeState s, Direction facing, int slot) {
+        s.heartTimer[slot] = 0;
+        switch (mode(s)) {
+            case 1 -> {
+                Direction along = facing.getClockWise();
+                for (int a = -1; a <= 2; a++) {
+                    for (int y = 0; y <= 4; y++) {
+                        boolean frame = a == -1 || a == 2 || y == 0 || y == 4;
+                        level.setBlock(pos.relative(along, a).above(y), frame
+                                ? Blocks.OBSIDIAN.defaultBlockState()
+                                : Blocks.NETHER_PORTAL.defaultBlockState()
+                                .setValue(NetherPortalBlock.AXIS, along.getAxis()), 2);
+                    }
+                }
+            }
+            case 2 -> {
+                level.setBlock(pos, Blocks.GILDED_BLACKSTONE.defaultBlockState(), 3);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        BlockPos ground = pos.offset(dx, -1, dz);
+                        if ((dx != 0 || dz != 0) && level.getBlockState(ground).blocksMotion()) {
+                            level.setBlock(ground, Blocks.SOUL_SAND.defaultBlockState(), 3);
+                        }
+                    }
+                }
+                s.heartTimer[slot] = hard(s) ? 80 : 120;
+            }
+            default -> level.setBlock(pos, (s.trueOverlord ? Blocks.CRYING_OBSIDIAN : Blocks.RESPAWN_ANCHOR)
+                    .defaultBlockState(), 3);
+        }
+    }
+
+    /** Removes what a destroyed heart, portal or rift leaves behind. */
+    static void clear(ServerLevel level, BlockPos pos) {
+        for (int dx = -3; dx <= 3; dx++) {
+            for (int dz = -3; dz <= 3; dz++) {
+                for (int dy = 0; dy <= 4; dy++) {
+                    BlockPos p = pos.offset(dx, dy, dz);
+                    if (level.getBlockState(p).is(Blocks.NETHER_PORTAL)) level.removeBlock(p, false);
+                }
+            }
+        }
+        level.removeBlock(pos, false);
+    }
+
+    /** Once a second while the infection runs. */
+    static void tick(MinecraftServer server, ServerLevel level, HordeState s) {
+        if (s.trial != 0 || s.spreadMode == 0) return;
+        seconds++;
+        // Without hearts to farm from, a slow trickle keeps you going.
+        if (seconds % 20 == 0) {
+            s.essence++;
+            s.setDirty();
+        }
+        if (s.spreadMode != 2) return;
+        for (int i = 0; i < s.hearts.length; i++) {
+            if (s.hearts[i] == 0 || s.heartTimer[i] <= 0) continue;
+            BlockPos pos = BlockPos.of(s.hearts[i]);
+            if (--s.heartTimer[i] > 0) {
+                level.sendParticles(ParticleTypes.REVERSE_PORTAL, pos.getX() + 0.5, pos.getY() + 1.0,
+                        pos.getZ() + 0.5, 20, 0.6, 1.0, 0.6, 0.05);
+                continue;
+            }
+            if (level.hasChunkAt(pos) && Infection.isHeart(level.getBlockState(pos))) clear(level, pos);
+            s.hearts[i] = 0;
+            s.heartHealth[i] = 0;
+            s.setDirty();
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                p.sendSystemMessage(Component.literal("A rift collapsed. The land it infected stays infected."));
+            }
+        }
+    }
+
+    /** The first win in any mode reveals the harder versions. */
+    static void won(MinecraftServer server, HordeState s) {
+        if (s.spreadRevealed) return;
+        s.spreadRevealed = true;
+        s.setDirty();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            p.sendSystemMessage(Component.literal("[Night Siege] The Nether shows you more. "
+                    + "Harder versions of Heart, Portal and Rift are now in the Infect tab."));
+        }
+    }
+}

@@ -443,13 +443,13 @@ public final class Infection {
         int cost = Trials.heartCost(s, heartCount(s) == 0);
         if (s.essence < cost) return "A new heart needs " + cost + " essence. Kill mutants to get it.";
         s.essence -= cost;
-        level.setBlock(pos, (s.trueOverlord ? Blocks.CRYING_OBSIDIAN : Blocks.RESPAWN_ANCHOR).defaultBlockState(), 3);
+        Spread.place(level, pos, s, player.getDirection(), free);
         s.hearts[free] = pos.asLong();
         s.heartHealth[free] = heartHealth(s);
         s.heartRadius[free] = 4;
         s.setDirty();
         level.playSound(null, pos, SoundEvents.WITHER_SPAWN, SoundSource.BLOCKS, 1f, 0.6f);
-        return "Heart planted. Defend it!";
+        return Spread.planted(s);
     }
 
     /** For testing. */
@@ -463,7 +463,8 @@ public final class Infection {
     }
 
     static boolean isHeart(BlockState state) {
-        return state.is(Blocks.RESPAWN_ANCHOR) || state.is(Blocks.CRYING_OBSIDIAN);
+        return state.is(Blocks.RESPAWN_ANCHOR) || state.is(Blocks.CRYING_OBSIDIAN) || state.is(Blocks.OBSIDIAN)
+                || state.is(Blocks.GILDED_BLACKSTONE);
     }
 
     /** Ends Infection mode and any trial, removing the defenders and servants. */
@@ -527,6 +528,7 @@ public final class Infection {
                     percent, 8, 3, 8, 0);
         }
         if (s.infectionWon) return;
+        Spread.tick(server, level, s);
         if (heartCount(s) == 0) return;
 
         spread(level, s);
@@ -733,7 +735,7 @@ public final class Infection {
                 s.heartHealth[i] = Math.min(heartHealth(s), s.heartHealth[i] + rank(s, 1));
             }
             if (s.heartHealth[i] > 0) continue;
-            if (isHeart(level.getBlockState(pos))) level.removeBlock(pos, false);
+            if (isHeart(level.getBlockState(pos))) Spread.clear(level, pos);
             s.hearts[i] = 0;
             Trials.heartLost(s);
             if (heartCount(s) > 0) {
