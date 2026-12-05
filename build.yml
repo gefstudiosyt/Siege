@@ -10,6 +10,16 @@ jobs:
           J=src/main/java/dev/nightsiege
           R=src/main/resources
           mkdir -p $J/mixin $R/data/nightsiege
+          # You can upload one zip with everything. Single files next to it win over the zip.
+          if ls *.zip >/dev/null 2>&1; then
+            mkdir -p _zip
+            for z in *.zip; do unzip -oj "$z" -d _zip; done
+            if ls _zip/*.java >/dev/null 2>&1; then mv _zip/*.java $J/; fi
+            for f in fabric.mod.json nightsiege.mixins.json; do if [ -f _zip/$f ]; then mv _zip/$f $R/; fi; done
+            if [ -f _zip/waves.json ]; then mv _zip/waves.json $R/data/nightsiege/; fi
+            if [ -f _zip/menu_bg.png ]; then mkdir -p $R/assets/nightsiege/textures/gui; mv _zip/menu_bg.png $R/assets/nightsiege/textures/gui/; fi
+            rm -rf _zip
+          fi
           if ls *.java >/dev/null 2>&1; then mv *.java $J/; fi
           if [ -f $J/MobMixin.java ]; then mv $J/MobMixin.java $J/mixin/; fi
           for f in fabric.mod.json nightsiege.mixins.json; do if [ -f $f ]; then mv $f $R/; fi; done
