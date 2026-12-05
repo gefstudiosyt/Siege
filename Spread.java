@@ -116,6 +116,107 @@ public final class Spread {
         };
     }
 
+    /** A castle base (Overlord + Rift before placing it) makes everything four times as hard. */
+    static double castleMult(HordeState s) {
+        return s.castleBase && s.baseMode ? 4.0 : 1.0;
+    }
+
+    private static void wall(ServerLevel level, BlockPos p, net.minecraft.world.level.block.Block b) {
+        net.minecraft.world.level.block.state.BlockState old = level.getBlockState(p);
+        if (old.canBeReplaced() || old.is(Blocks.DIRT) || old.is(Blocks.GRASS_BLOCK) || old.is(Blocks.STONE)) {
+            level.setBlock(p, b.defaultBlockState(), 2);
+        }
+    }
+
+    /** Makes the base look like a castle: battlements, corner towers, a gatehouse, then keep towers, banners and a throne. */
+    static void castleExtras(ServerLevel level, BlockPos o, int tier) {
+        net.minecraft.world.level.block.Block[] mats = {Blocks.OAK_PLANKS, Blocks.OAK_PLANKS, Blocks.COBBLESTONE,
+                Blocks.STONE_BRICKS, Blocks.STONE_BRICKS, Blocks.STONE_BRICKS, Blocks.DEEPSLATE_BRICKS,
+                Blocks.DEEPSLATE_BRICKS, Blocks.POLISHED_BLACKSTONE_BRICKS, Blocks.OBSIDIAN};
+        net.minecraft.world.level.block.Block b = mats[Math.min(tier, 10) - 1];
+        // Battlements on top of the main wall.
+        if (tier >= 2) {
+            int top = tier == 2 ? 3 : 4;
+            for (int x = -6; x <= 6; x++) {
+                for (int z = -6; z <= 6; z++) {
+                    if (Math.max(Math.abs(x), Math.abs(z)) == 6 && (x + z) % 2 == 0) wall(level, o.offset(x, top, z), b);
+                }
+            }
+        }
+        // Corner towers.
+        if (tier >= 3) {
+            int h = 4 + tier;
+            for (int sx : new int[]{-1, 1}) {
+                for (int sz : new int[]{-1, 1}) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        for (int dz = -1; dz <= 1; dz++) {
+                            boolean edge = Math.abs(dx) == 1 || Math.abs(dz) == 1;
+                            for (int y = 0; y <= h; y++) {
+                                if (edge || y == h) wall(level, o.offset(sx * 7 + dx, y, sz * 7 + dz), b);
+                            }
+                            if (edge && (dx + dz) % 2 == 0) wall(level, o.offset(sx * 7 + dx, h + 1, sz * 7 + dz), b);
+                        }
+                    }
+                    wall(level, o.offset(sx * 7, h, sz * 7), Blocks.AIR);
+                    level.setBlock(o.offset(sx * 7, h, sz * 7), Blocks.TORCH.defaultBlockState(), 2);
+                }
+            }
+        }
+        // Gatehouse around the door.
+        if (tier >= 4) {
+            for (int y = 0; y <= 5; y++) {
+                wall(level, o.offset(-2, y, 7), b);
+                wall(level, o.offset(2, y, 7), b);
+            }
+            for (int x = -2; x <= 2; x++) wall(level, o.offset(x, 5, 7), b);
+            for (int x = -2; x <= 2; x += 2) wall(level, o.offset(x, 6, 7), b);
+        }
+        // Outer curtain wall.
+        if (tier >= 5) {
+            for (int x = -10; x <= 10; x++) {
+                for (int z = -10; z <= 10; z++) {
+                    if (Math.max(Math.abs(x), Math.abs(z)) != 10 || (x == 0 && z > 0)) continue;
+                    for (int y = 0; y < 3; y++) wall(level, o.offset(x, y, z), b);
+                    if ((x + z) % 2 == 0) wall(level, o.offset(x, 3, z), b);
+                }
+            }
+        }
+        // Keep towers inside, with torches on top.
+        if (tier >= 6) {
+            for (int sx : new int[]{-1, 1}) {
+                for (int sz : new int[]{-1, 1}) {
+                    for (int y = 0; y <= 6; y++) wall(level, o.offset(sx * 3, y, sz * 3), b);
+                    level.setBlock(o.offset(sx * 3, 7, sz * 3), Blocks.LANTERN.defaultBlockState(), 2);
+                }
+            }
+        }
+        // Banners on the gatehouse and walls.
+        if (tier >= 7) {
+            for (int x : new int[]{-2, 2}) level.setBlock(o.offset(x, 3, 8), Blocks.RED_BANNER.defaultBlockState(), 2);
+            for (int x : new int[]{-4, 4}) level.setBlock(o.offset(x, 1, -5), Blocks.RED_CARPET.defaultBlockState(), 2);
+        }
+        // Throne room.
+        if (tier >= 8) {
+            level.setBlock(o.offset(0, 0, -5), Blocks.GOLD_BLOCK.defaultBlockState(), 2);
+            level.setBlock(o.offset(0, 1, -5), Blocks.RED_CARPET.defaultBlockState(), 2);
+            for (int x = -2; x <= 2; x++) level.setBlock(o.offset(x, 0, -4), Blocks.RED_CARPET.defaultBlockState(), 2);
+        }
+        // Great towers in the middle of each wall.
+        if (tier >= 9) {
+            for (int[] p : new int[][]{{-7, 0}, {7, 0}, {0, -7}}) {
+                for (int y = 0; y <= 9; y++) wall(level, o.offset(p[0], y, p[1]), b);
+                level.setBlock(o.offset(p[0], 10, p[1]), Blocks.SEA_LANTERN.defaultBlockState(), 2);
+            }
+        }
+        // The crown: the Dark Throne.
+        if (tier >= 10) {
+            level.setBlock(o.offset(0, 0, -5), Blocks.NETHERITE_BLOCK.defaultBlockState(), 2);
+            for (int y = 1; y <= 3; y++) wall(level, o.offset(0, y, -6), Blocks.CRYING_OBSIDIAN);
+            level.setBlock(o.offset(-1, 1, -6), Blocks.SOUL_LANTERN.defaultBlockState(), 2);
+            level.setBlock(o.offset(1, 1, -6), Blocks.SOUL_LANTERN.defaultBlockState(), 2);
+        }
+    }
+
     /** Set while the pit itself is doing an upgrade. */
     static boolean viaPit;
 
@@ -129,8 +230,8 @@ public final class Spread {
 
     /** With Overlord + Rift, upgrades only happen by throwing items into the pit. */
     private static void offerings(MinecraftServer server, ServerLevel level, HordeState s, BlockPos origin) {
-        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(origin.offset(-2, -4, -2),
-                origin.offset(3, 1, 3));
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(origin.getX() - 2, origin.getY() - 4,
+                origin.getZ() - 2, origin.getX() + 3, origin.getY() + 1, origin.getZ() + 3);
         for (net.minecraft.world.entity.item.ItemEntity entity
                 : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
             net.minecraft.world.item.ItemStack stack = entity.getItem();
