@@ -136,7 +136,7 @@ public final class Infection {
     }
 
     private static int heartHealth(HordeState s) {
-        return (int) ((HEART_HEALTH + 100 * rank(s, 1)) * Trials.heartMult(s));
+        return (int) ((HEART_HEALTH + 100 * rank(s, 1)) * Trials.heartMult(s) * Spread.castleMult(s));
     }
 
     static String upgradeStatus(HordeState s) {
@@ -549,7 +549,7 @@ public final class Infection {
         attackHearts(server, level, s);
         if (seconds % Math.max(15, 40 - percent / 4) == 0) {
             ServerPlayer target = players.get(level.getRandom().nextInt(players.size()));
-            squad(level, s, target, 3 + percent / 20 + upgrades / 4, percent / 25);
+            squad(level, s, target, (int) ((3 + percent / 20 + upgrades / 4) * Spread.castleMult(s)), percent / 25);
         }
         milestones(server, level, s, players);
     }

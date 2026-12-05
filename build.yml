@@ -5,6 +5,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Sort files into folders
+        run: |
+          J=src/main/java/dev/nightsiege
+          R=src/main/resources
+          mkdir -p $J/mixin $R/data/nightsiege
+          if ls *.java >/dev/null 2>&1; then mv *.java $J/; fi
+          if [ -f $J/MobMixin.java ]; then mv $J/MobMixin.java $J/mixin/; fi
+          for f in fabric.mod.json nightsiege.mixins.json; do if [ -f $f ]; then mv $f $R/; fi; done
+          if [ -f menu_bg.png ]; then mkdir -p $R/assets/nightsiege/textures/gui; mv menu_bg.png $R/assets/nightsiege/textures/gui/; fi
+          if [ -f waves.json ]; then mv waves.json $R/data/nightsiege/; fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

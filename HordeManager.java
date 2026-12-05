@@ -203,7 +203,7 @@ public final class HordeManager {
         Waves.Wave wave = Waves.forDay(server, Math.min(s.warningDay, c.finalDay));
         if (wave == null) return "Command Room: no intel.";
         HordeState.Level difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
-        double scale = c.enemyCountMultiplier * difficulty.count * (1 + c.extraPlayerScaling * (players - 1));
+        double scale = Spread.castleMult(s) * c.enemyCountMultiplier * difficulty.count * (1 + c.extraPlayerScaling * (players - 1));
         int total = 0;
         for (int count : wave.mobs.values()) total += (int) Math.round(count * scale);
         String text = "Command Room: at least " + total + " enemies expected.";
@@ -232,7 +232,7 @@ public final class HordeManager {
             h.difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
             group.forEach(p -> h.players.add(p.getUUID()));
 
-            double scale = c.enemyCountMultiplier * h.difficulty.count * (1 + c.extraPlayerScaling * (group.size() - 1));
+            double scale = Spread.castleMult(s) * c.enemyCountMultiplier * h.difficulty.count * (1 + c.extraPlayerScaling * (group.size() - 1));
             if (day > c.finalDay) scale *= 1 + (day - c.finalDay) / 50.0;
             List<Horde.Pending> mobs = new ArrayList<>();
             for (Map.Entry<String, Integer> e : wave.mobs.entrySet()) {
@@ -503,8 +503,9 @@ public final class HordeManager {
         } else if (!(mob instanceof WitherBoss)) {
             Mutations.roll(level, mob, h.day, HordeState.get(level.getServer()).tactics);
         }
-        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health);
-        scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee);
+        double castle = Spread.castleMult(HordeState.get(level.getServer()));
+        scaleAttribute(mob.getAttribute(Attributes.MAX_HEALTH), h.difficulty.health * castle);
+        scaleAttribute(mob.getAttribute(Attributes.ATTACK_DAMAGE), h.difficulty.melee * castle);
         mob.setHealth(mob.getMaxHealth());
         // Must come after the health change: it starts the wither at partial health.
         if (mob instanceof WitherBoss wither) wither.makeInvulnerable();
@@ -1148,6 +1149,13 @@ public final class HordeManager {
     public static final class Base {
         private static final String[] FORMS = {
                 "Camp", "Outpost", "Fort", "Stronghold", "Citadel", "Bastion", "Sanctum", "Legend"};
+        private static final String[] CASTLE_FORMS = {"Watch Camp", "Motte", "Wooden Keep", "Stone Keep", "Fortress",
+                "Castle", "Great Castle", "Citadel", "Royal Castle", "Dark Throne"};
+
+        private static String[] forms(HordeState s) {
+            return s.castleBase ? CASTLE_FORMS : FORMS;
+        }
+
         private static final Block[] WALLS = {
                 Blocks.DIRT, Blocks.COBBLESTONE, Blocks.STONE_BRICKS, Blocks.DEEPSLATE_BRICKS, Blocks.OBSIDIAN};
         public static final String[] BRANCHES = {"Defense", "Combat", "Industry", "Survival"};
@@ -1191,7 +1199,7 @@ public final class HordeManager {
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (busy(server)) return "You cannot choose during a horde.";
             if (s.spec != 0) return "Your base is already " + SPECS[s.spec - 1] + ". The choice is permanent.";
-            if (s.baseLevel < 2) return "Your base must be an " + FORMS[1] + " first.";
+            if (s.baseLevel < 2) return "Your base must be an " + forms(s)[1] + " first.";
             s.spec = spec;
             s.setDirty();
             return "Your base is now a " + SPECS[spec - 1] + " base!";
@@ -1207,7 +1215,7 @@ public final class HordeManager {
             if (s.spec != spec) return "That skill belongs to another specialization.";
             if (s.specTier > tier) return "You already have that skill.";
             if (s.specTier < tier) return "Unlock the skill before it first.";
-            if (s.baseLevel < tier + 2) return "Your base must be a " + FORMS[tier + 1] + " first.";
+            if (s.baseLevel < tier + 2) return "Your base must be a " + forms(s)[tier + 1] + " first.";
             int price = tier + 2;
             if (s.skillPoints < price) return "You need " + price + " skill points. You have " + s.skillPoints + ".";
             s.skillPoints -= price;
@@ -1218,7 +1226,7 @@ public final class HordeManager {
 
         public static String info(MinecraftServer server) {
             HordeState s = HordeState.get(server);
-            String form = s.baseLevel == 0 ? "not placed" : FORMS[s.baseLevel - 1] + " (" + s.baseLevel + "/" + maxLevel(s) + ")";
+            String form = s.baseLevel == 0 ? "not placed" : forms(s)[s.baseLevel - 1] + " (" + s.baseLevel + "/" + maxLevel(s) + ")";
             String text = (s.oritechBase ? "Oritech base. " : "Normal base. ") + "Base mode " + (s.baseMode ? "ON" : "OFF") + ", " + s.baseDifficulty.label
                     + ", base: " + form + ", base points: " + s.basePoints + ", skill points: " + s.skillPoints;
             if (s.spec != 0) text += ", " + SPECS[s.spec - 1] + " base";
@@ -1231,6 +1239,7 @@ public final class HordeManager {
 
         /** Easy 5 forms, Normal 6, Hard 7, Nightmare 8. */
         static int maxLevel(HordeState s) {
+            if (s.castleBase) return 10;
             if (s.baseDifficulty == HordeState.Level.BASE_MARATHON) return 8;
             return 4 + s.baseDifficulty.costFactor();
         }
@@ -1238,6 +1247,7 @@ public final class HordeManager {
         private static int cost(HordeState s) {
             // Marathon: every evolution takes 6 waves (12 days with the default schedule).
             if (s.baseDifficulty == HordeState.Level.BASE_MARATHON) return 6;
+            if (s.castleBase) return 2 + s.baseLevel / 2;
             // The bonus forms are cheap, so all of them can be reached within the campaign.
             return s.baseLevel >= 5 ? 2 : s.baseLevel * s.baseDifficulty.costFactor();
         }
@@ -1399,6 +1409,7 @@ public final class HordeManager {
             }
             s.basePos = origin.asLong();
             if (!oritechInstalled()) s.oritechBase = false;
+            s.castleBase = s.infection && s.overlordMode && s.trial == 0 && s.spreadMode == 2;
             s.baseLevel = 1;
             s.baseMode = true;
             s.setDirty();
@@ -1445,7 +1456,7 @@ public final class HordeManager {
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
             if (Spread.pit(s) && !Spread.viaPit) return "Throw a diamond into the base pit to upgrade your base.";
             if (busy(server)) return "You cannot upgrade during a horde.";
-            if (s.baseLevel >= maxLevel(s)) return "Your base is already a " + FORMS[s.baseLevel - 1] + ", the highest form.";
+            if (s.baseLevel >= maxLevel(s)) return "Your base is already a " + forms(s)[s.baseLevel - 1] + ", the highest form.";
             if (s.basePoints < cost(s)) return "You need " + cost(s) + " base points. You have " + s.basePoints + ".";
             BlockPos origin = BlockPos.of(s.basePos);
             if (!server.overworld().hasChunkAt(origin)) return "Go closer to your base first.";
@@ -1464,7 +1475,7 @@ public final class HordeManager {
             s.setDirty();
             build(server.overworld(), origin, s.baseLevel, s.baseDifficulty, s.oritechBase);
             if (s.oritechBase) oritechReward(player, s);
-            return "Your base evolved into a " + FORMS[s.baseLevel - 1] + "!";
+            return "Your base evolved into a " + forms(s)[s.baseLevel - 1] + "!";
         }
 
         public static String repair(ServerPlayer player) {
@@ -1489,7 +1500,7 @@ public final class HordeManager {
             if (busy(server)) return "You cannot learn skills during a horde.";
             if (s.skills[branch] > tier) return "You already have that skill.";
             if (s.skills[branch] < tier) return "Unlock the skill before it first.";
-            if (s.baseLevel < tier + 2) return "Your base must be a " + FORMS[tier + 1] + " first.";
+            if (s.baseLevel < tier + 2) return "Your base must be a " + forms(s)[tier + 1] + " first.";
             int price = tier + 1;
             if (s.skillPoints < price) return "You need " + price + " skill points. You have " + s.skillPoints + ".";
             s.skillPoints -= price;
@@ -1642,7 +1653,9 @@ public final class HordeManager {
         /** Never flattens terrain: it only fills open space, ground and earlier base blocks. */
         private static void build(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty,
                                   boolean oritech) {
-            buildRaw(level, origin, tier, difficulty, oritech);
+            HordeState hs = HordeState.get(level.getServer());
+            buildRaw(level, origin, hs.castleBase ? Math.min(tier, 8) : tier, difficulty, oritech);
+            if (hs.castleBase) Spread.castleExtras(level, origin, tier);
             // Overlord + Rift mode: the base gets a rift pit and slowly turns into the Nether.
             Spread.finish(level, origin, tier);
         }
@@ -2060,7 +2073,7 @@ public final class HordeManager {
             h.day = Config.get().finalDay;
             h.difficulty = s.baseMode ? s.baseDifficulty : s.difficulty;
             players.forEach(p -> h.players.add(p.getUUID()));
-            double scale = Config.get().enemyCountMultiplier * h.difficulty.count
+            double scale = Spread.castleMult(s) * Config.get().enemyCountMultiplier * h.difficulty.count
                     * (1 + Config.get().extraPlayerScaling * (players.size() - 1));
             switch (s.standPhase) {
                 case 1 -> {

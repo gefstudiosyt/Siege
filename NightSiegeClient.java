@@ -22,16 +22,19 @@ public final class NightSiegeClient implements ClientModInitializer {
                 (payload, context) -> context.client().setScreen(new MenuScreen(payload)));
     }
 
-    /** Every command as a button, in four tabs. Buttons simply run the command. */
+    /** A simple menu: a home page with a few big buttons, and one short page for each. */
     private static final class MenuScreen extends Screen {
-        private static final int WIDTH = 318, HEIGHT = 232;
-        private static final String[] TABS = {"Game", "Base", "Apoc", "Rooms", "Infect", "Test"};
-        private static final String[] TRIAL_TABS = {"Game", "Base", "Apoc", "Rooms", "Infect", "Test", "Trials"};
+        private static final int WIDTH = 330, HEIGHT = 236;
+        private static final net.minecraft.resources.ResourceLocation BACKGROUND =
+                net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("nightsiege", "textures/gui/menu_bg.png");
+        private static final int GAME = 1, BASE = 2, APOC = 3, INFECT = 4, TRIALS = 5, TEST = 6;
+        /** 0 is the home page. */
         private static int tab;
         private static int testDay;
         private final NightSiege.OpenMenu data;
-        /** Next free button cell in the three-column grid. */
+        private boolean hasBackground;
         private int cell;
+        private int cols = 2;
 
         MenuScreen(NightSiege.OpenMenu data) {
             super(Component.literal("NIGHT SIEGE"));
@@ -51,81 +54,88 @@ public final class NightSiegeClient implements ClientModInitializer {
             return (data.flags() & bit) != 0;
         }
 
+        private String onOff(int bit) {
+            return flag(bit) ? "ON" : "OFF";
+        }
+
         @Override
         protected void init() {
             cell = 0;
-            String[] tabs = flag(NightSiege.OpenMenu.TRIALS) ? TRIAL_TABS : TABS;
-            if (tab >= tabs.length) tab = 0;
-            for (int i = 0; i < tabs.length; i++) {
-                int index = i;
-                Button button = Button.builder(Component.literal(tabs[i]), b -> {
-                    tab = index;
-                    rebuildWidgets();
-                }).bounds(left() + 4 + i * 45, top() + 20, 43, 18).build();
-                button.active = tab != i;
-                addRenderableWidget(button);
-            }
-            addRenderableWidget(Button.builder(Component.literal("X"), b -> onClose())
-                    .bounds(left() + WIDTH - 20, top() + 2, 16, 16).build());
-
+            cols = 2;
+            hasBackground = net.minecraft.client.Minecraft.getInstance().getResourceManager()
+                    .getResource(BACKGROUND).isPresent();
             boolean apocalypse = flag(NightSiege.OpenMenu.APOCALYPSE);
+            addRenderableWidget(Button.builder(Component.literal("X"), b -> onClose())
+                    .bounds(left() + WIDTH - 20, top() + 4, 16, 16).build());
+            if (tab == 0) {
+                int w = 180, x = (width - w) / 2, y = top() + 56;
+                String[][] items = {{"Play", "" + GAME}, {"Base", "" + BASE}, {"Apocalypse", "" + APOC},
+                        {"Infection", "" + INFECT}, {flag(NightSiege.OpenMenu.TRIALS) ? "Trials" : "", "" + TRIALS},
+                        {"Testing", "" + TEST}};
+                for (String[] item : items) {
+                    if (item[0].isEmpty()) continue;
+                    int page = Integer.parseInt(item[1]);
+                    addRenderableWidget(Button.builder(Component.literal(item[0]), b -> {
+                        tab = page;
+                        rebuildWidgets();
+                    }).bounds(x, y, w, 20).build());
+                    y += 24;
+                }
+                return;
+            }
+            addRenderableWidget(Button.builder(Component.literal("< Back"), b -> {
+                tab = 0;
+                rebuildWidgets();
+            }).bounds(left() + 6, top() + 4, 50, 16).build());
+
             switch (tab) {
-                case 0 -> {
+                case GAME -> {
                     stay("Mode: " + (apocalypse ? "APOCALYPSE" : "Normal"), "horde apocalypse");
                     stay("Supply only: " + onOff(NightSiege.OpenMenu.SUPPLY), "horde supply");
-                    leave("Status", "horde status");
-                    leave("Guide", "horde guide");
-                    // Starting takes two presses; the server explains in chat.
-                    leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
-                    leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
-                    cell = 6;
                     stay("Easy", "horde difficulty easy");
                     stay("Normal", "horde difficulty normal");
                     stay("Hard", "horde difficulty hard");
                     stay("Nightmare", "horde difficulty nightmare");
                     stay(flag(NightSiege.OpenMenu.PAUSED) ? "RESUME" : "Pause", "horde pause");
+                    leave("Status", "horde status");
                     leave("Records", "horde records");
                     leave("Horde tracker", "horde tracker");
+                    leave("Guide", "horde guide");
                     leave("Command list", "horde help");
                 }
-                case 1 -> {
+                case BASE -> {
                     leave("Place base here", "horde base place");
                     stay("Base mode: " + onOff(NightSiege.OpenMenu.BASE_ON),
                             flag(NightSiege.OpenMenu.BASE_ON) ? "horde base off" : "horde base on");
                     stay("Evolve base", "horde base upgrade");
                     stay("Repair", "horde base repair");
-                    stay("Barricades", "horde base barricade");
-                    leave("Base info", "horde base");
                     leave("Skill tree", "horde base skills");
-                    leave("Specialization", "horde base spec");
+                    leave("Base info", "horde base");
                     stay("Core mode: " + onOff(NightSiege.OpenMenu.CORE), "horde core");
                     stay("Type: " + (flag(NightSiege.OpenMenu.ORITECH) ? "Oritech" : "Normal"), "horde basetype");
-                    cell = 12;
                     stay("Base Easy", "horde difficulty base_easy");
                     stay("Base Normal", "horde difficulty base_normal");
                     stay("Base Hard", "horde difficulty base_hard");
                     stay("Base Nightmare", "horde difficulty base_nightmare");
                     stay("Base Marathon", "horde difficulty base_marathon");
                 }
-                case 2 -> {
-                    stay("Mode: " + (apocalypse ? "APOCALYPSE" : "Normal"), "horde apocalypse");
-                    leave("The Last Stand", "horde laststand");
+                case APOC -> {
+                    cols = 3;
+                    stay("Mode: " + (apocalypse ? "ON" : "OFF"), "horde apocalypse");
+                    leave("Last Stand", "horde laststand");
+                    leave("Weak points", "horde weakpoints");
                     leave("Specialization", "horde base spec");
                     stay("Barricades", "horde base barricade");
-                    leave("Skill tree", "horde base skills");
-                    leave("Weak points", "horde weakpoints");
-                }
-                case 3 -> {
                     if (!apocalypse) return;
                     Rooms.Room[] rooms = Rooms.Room.values();
                     for (int i = 0; i < rooms.length; i++) {
                         boolean built = (data.flags() & (32 << i)) != 0;
-                        String label = rooms[i].label.replace(" Room", "") + (built ? " \u2714" : "");
-                        // The button closes the menu so the result can be seen.
-                        leave(label, "horde room " + rooms[i].id());
+                        leave(rooms[i].label.replace(" Room", "") + (built ? " \u2714" : ""),
+                                "horde room " + rooms[i].id());
                     }
                 }
-                case 4 -> {
+                case INFECT -> {
+                    cols = 3;
                     leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
                     leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
                     int spread = data.spread();
@@ -142,7 +152,6 @@ public final class NightSiegeClient implements ClientModInitializer {
                                     "horde spread " + ways[i].toLowerCase() + "_hard");
                         }
                     }
-                    // Powers and upgrades belong to Overlord mode only.
                     if (!flag(NightSiege.OpenMenu.OVERLORD)) return;
                     leave("Summon minion", "horde overlord summon");
                     leave("Rally minions", "horde overlord rally");
@@ -152,7 +161,8 @@ public final class NightSiegeClient implements ClientModInitializer {
                         stay("Up: " + name, "horde overlord upgrade " + name);
                     }
                 }
-                case 6 -> {
+                case TRIALS -> {
+                    cols = 3;
                     int done = (data.flags() >> 25) & 15;
                     int shown = done >= 10 ? 11 : 10;
                     for (int n = 1; n <= shown; n++) {
@@ -161,6 +171,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     leave("Leave trial", "horde trial stop");
                 }
                 default -> {
+                    cols = 3;
                     int[] steps = {-10, -1, 1, 10};
                     for (int i = 0; i < steps.length; i++) {
                         int step = steps[i];
@@ -168,7 +179,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                                 Component.literal((step > 0 ? "+" : "") + step + " day"), b -> {
                                     testDay = Math.max(1, testDay + step);
                                     rebuildWidgets();
-                                }).bounds(left() + 6 + i * 77, top() + 42, 75, 18).build());
+                                }).bounds(left() + 6 + i * 80, top() + 28, 78, 16).build());
                     }
                     cell = 3;
                     leave("Start day " + testDay, "horde start " + testDay);
@@ -190,10 +201,6 @@ public final class NightSiegeClient implements ClientModInitializer {
             }
         }
 
-        private String onOff(int bit) {
-            return flag(bit) ? "ON" : "OFF";
-        }
-
         /** A button that runs a command and then refreshes this menu. */
         private void stay(String label, String command) {
             add(label, command, true);
@@ -205,8 +212,9 @@ public final class NightSiegeClient implements ClientModInitializer {
         }
 
         private void add(String label, String command, boolean refresh) {
-            int x = left() + 6 + cell % 3 * 103;
-            int y = top() + 42 + cell / 3 * 20;
+            int w = (WIDTH - 12 - (cols - 1) * 4) / cols;
+            int x = left() + 6 + cell % cols * (w + 4);
+            int y = top() + 28 + cell / cols * 20;
             cell++;
             addRenderableWidget(Button.builder(Component.literal(label), b -> {
                 // Closing first lets a screen opened by the command stay open.
@@ -215,43 +223,57 @@ public final class NightSiegeClient implements ClientModInitializer {
                 if (connection == null) return;
                 connection.sendCommand(command);
                 if (refresh) connection.sendCommand("horde gui");
-            }).bounds(x, y, 101, 18).build());
+            }).bounds(x, y, w, 18).build());
         }
 
         @Override
         public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
-            super.renderBackground(g, mouseX, mouseY, delta);
+            if (hasBackground) {
+                g.blit(BACKGROUND, 0, 0, width, height, 0, 0, 752, 426, 752, 426);
+            } else {
+                g.fill(0, 0, width, height, 0xFF120505);
+            }
             int x = left(), y = top();
-            g.fill(x - 2, y - 2, x + WIDTH + 2, y + HEIGHT + 2, 0xFF8A7440);
-            g.fill(x, y, x + WIDTH, y + HEIGHT, 0xF0262218);
-            g.fill(x, y, x + WIDTH, y + 19, 0xFF3D3522);
+            g.fill(x - 2, y - 2, x + WIDTH + 2, y + HEIGHT + 2, 0xFF8B1A1A);
+            g.fill(x, y, x + WIDTH, y + HEIGHT, 0xC8000000);
         }
 
         @Override
         public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
             super.render(g, mouseX, mouseY, delta);
-            g.drawString(font, "NIGHT SIEGE", left() + 8, top() + 6, 0xFFF2D67A);
-            // The testing tab is full of buttons, so it has no status text.
-            if (tab == 5) return;
-            int y = top() + Math.max(124, 46 + (cell + 2) / 3 * 20);
+            if (tab == 0) {
+                String title = "NIGHT SIEGE";
+                g.pose().pushPose();
+                g.pose().scale(2f, 2f, 1f);
+                g.drawString(font, title, width / 4 - font.width(title) / 2, (top() + 12) / 2,
+                        0xFFFF4040);
+                g.pose().popPose();
+                return;
+            }
+            String[] names = {"", "Play", "Base", "Apocalypse", "Infection", "Trials", "Testing"};
+            String name = names[Math.min(tab, 6)];
+            g.drawString(font, name, left() + WIDTH / 2 - font.width(name) / 2, top() + 8, 0xFFFF6060);
+            // The testing page is full of buttons, so it has no status text.
+            if (tab == TEST) return;
+            int y = top() + Math.max(120, 32 + (cell + cols - 1) / cols * 20 + 4);
             String text = data.info();
-            if (tab == 6) {
+            if (tab == TRIALS) {
                 int done = (data.flags() >> 25) & 15;
                 int next = Math.min(done + 1, 11);
                 text = done >= 11 ? "All trials beaten. You are the Infection God."
                         : "Next: " + Trials.name(next) + ". " + Trials.desc(next)
                         + " Each trial needs two presses to start.";
             }
-            if (tab == 3) {
-                text = flag(NightSiege.OpenMenu.APOCALYPSE)
-                        ? "Build a roofed room near your base. Stand inside, face an empty spot and "
-                        + "press a button. Costs 8 iron ingots. Right-click the station to use the room."
-                        : "Rooms are Apocalypse mode only. Switch it on in the Game tab.";
+            if (tab == APOC && !flag(NightSiege.OpenMenu.APOCALYPSE)) {
+                text = "Turn Apocalypse mode on to build rooms.";
+            } else if (tab == APOC) {
+                text = "Build a roofed room near your base. Stand inside, face an empty spot and press a room "
+                        + "button. Costs 8 iron ingots.";
             }
             for (String line : text.split("\n")) {
                 for (var part : font.split(Component.literal(line), WIDTH - 12)) {
                     if (y > top() + HEIGHT - 10) return;
-                    g.drawString(font, part, left() + 6, y, 0xFFCFC3A0);
+                    g.drawString(font, part, left() + 6, y, 0xFFE0C8C8);
                     y += 10;
                 }
             }
