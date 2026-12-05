@@ -755,12 +755,18 @@ public final class Infection {
 
     static <T extends Mob> void spawn(ServerLevel level, HordeState s, ServerPlayer target,
                                               EntityType<T> type, int stage, String name) {
+        spawnAt(level, s, target.getX(), target.getZ(), target.getY(), type, stage, name);
+    }
+
+    /** Spawns one mutant 20-36 blocks away from the given spot. */
+    static <T extends Mob> void spawnAt(ServerLevel level, HordeState s, double cx, double cz, double cy,
+                                        EntityType<T> type, int stage, String name) {
         RandomSource random = level.getRandom();
         for (int attempt = 0; attempt < 16; attempt++) {
             double angle = random.nextDouble() * Math.PI * 2;
             double distance = 20 + random.nextDouble() * 16;
-            int x = (int) Math.floor(target.getX() + Math.cos(angle) * distance);
-            int z = (int) Math.floor(target.getZ() + Math.sin(angle) * distance);
+            int x = (int) Math.floor(cx + Math.cos(angle) * distance);
+            int z = (int) Math.floor(cz + Math.sin(angle) * distance);
             if (!level.hasChunkAt(new BlockPos(x, 0, z))) continue;
             int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             T mob = type.create(level);

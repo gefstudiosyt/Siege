@@ -217,6 +217,52 @@ public final class Spread {
         }
     }
 
+    private static int hordeClock = 60;
+
+    /** Rift mode with a base: a horde of armored mutants marches on the base every 5 minutes. */
+    private static void baseHordes(MinecraftServer server, ServerLevel level, HordeState s, BlockPos origin) {
+        if (!s.infection || s.trial != 0 || s.spreadMode != 2 || !s.baseMode || s.baseLevel == 0
+                || s.infectionWon || !level.hasChunkAt(origin)) {
+            hordeClock = 60;
+            return;
+        }
+        // Mobs that have no target walk toward the base.
+        if (seconds % 5 == 0) {
+            net.minecraft.world.phys.AABB area = new net.minecraft.world.phys.AABB(origin.getX() - 90,
+                    origin.getY() - 40, origin.getZ() - 90, origin.getX() + 90, origin.getY() + 40, origin.getZ() + 90);
+            for (net.minecraft.world.entity.Mob m : level.getEntitiesOfClass(net.minecraft.world.entity.Mob.class,
+                    area, e -> e.isAlive() && e.getTags().contains(Infection.SPAWNED) && e.getTarget() == null)) {
+                m.getNavigation().moveTo(origin.getX() + 0.5, origin.getY(), origin.getZ() + 0.5, 1.1);
+            }
+        }
+        hordeClock--;
+        if (hordeClock == 30) {
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                p.sendSystemMessage(Component.literal("[Night Siege] A horde is marching on your base. 30 seconds!"));
+            }
+        }
+        if (hordeClock > 0) return;
+        hordeClock = 300;
+        int percent = Infection.percent(s);
+        int stage = Math.max(1, s.baseLevel / 2 + percent / 25);
+        int size = (int) Math.min(90, (8 + 3 * s.baseLevel + percent / 8) * castleMult(s));
+        net.minecraft.world.entity.EntityType<?>[] kinds = {net.minecraft.world.entity.EntityType.ZOMBIE,
+                net.minecraft.world.entity.EntityType.ZOMBIE, net.minecraft.world.entity.EntityType.HUSK,
+                net.minecraft.world.entity.EntityType.SKELETON, net.minecraft.world.entity.EntityType.SPIDER,
+                net.minecraft.world.entity.EntityType.VINDICATOR, net.minecraft.world.entity.EntityType.CREEPER};
+        for (int i = 0; i < size; i++) {
+            net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob> type =
+                    (net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob>)
+                            kinds[level.getRandom().nextInt(Math.min(kinds.length, 4 + stage))];
+            Infection.spawnAt(level, s, origin.getX(), origin.getZ(), origin.getY(), type, stage, null);
+        }
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            p.sendSystemMessage(Component.literal("[Night Siege] The horde has arrived! Defend your base."));
+            p.playNotifySound(net.minecraft.sounds.SoundEvents.RAID_HORN.value(),
+                    net.minecraft.sounds.SoundSource.HOSTILE, 64f, 1f);
+        }
+    }
+
     /** Set while the pit itself is doing an upgrade. */
     static boolean viaPit;
 
@@ -417,6 +463,7 @@ public final class Spread {
             }
         }
         if (pit(s) && s.pitBuilt) offerings(server, level, s, origin);
+        baseHordes(server, level, s, origin);
         if (s.spreadMode != 2) return;
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0 || s.heartTimer[i] <= 0) continue;
