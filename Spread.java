@@ -87,7 +87,8 @@ public final class Spread {
     static int spacing(HordeState s) {
         return switch (mode(s)) {
             case 1 -> 32;
-            case 2 -> 24;
+            // Rifts share the pit in the middle of your base.
+            case 2 -> pit(s) ? 0 : 24;
             default -> 48;
         };
     }
@@ -113,6 +114,66 @@ public final class Spread {
             case 2 -> "RIFT: needs your base. Open rifts near it; each spreads fast, then collapses." + (wantsHard ? " (hard)" : "");
             default -> "HEART: spread from Infection Hearts." + (wantsHard ? " (hard)" : "");
         };
+    }
+
+    /** True when Overlord and Rift mode are both on and a base exists. */
+    static boolean pit(HordeState s) {
+        return s.infection && s.overlordMode && s.trial == 0 && s.spreadMode == 2 && s.baseMode
+                && s.baseLevel > 0;
+    }
+
+    /** Rifts open inside the base pit, three side by side. */
+    static BlockPos riftSpot(HordeState s, BlockPos fallback) {
+        if (!pit(s)) return fallback;
+        BlockPos origin = BlockPos.of(s.basePos);
+        for (int dx : new int[]{0, -1, 1}) {
+            BlockPos spot = origin.offset(dx, -3, 0);
+            boolean taken = false;
+            for (long heart : s.hearts) if (heart == spot.asLong()) taken = true;
+            if (!taken) return spot;
+        }
+        return fallback;
+    }
+
+    /** Carves the rift pit and gives the base a Nether look that grows with each upgrade. */
+    public static void finish(ServerLevel level, BlockPos origin, int tier) {
+        HordeState s = HordeState.get(level.getServer());
+        if (!pit(s)) return;
+        for (int x = -12; x <= 12; x++) {
+            for (int z = -12; z <= 12; z++) {
+                for (int y = -1; y <= 8; y++) {
+                    BlockPos p = origin.offset(x, y, z);
+                    net.minecraft.world.level.block.state.BlockState state = level.getBlockState(p);
+                    net.minecraft.world.level.block.Block to = null;
+                    if (tier >= 2 && y == -1 && Math.abs(x) <= 7 && Math.abs(z) <= 7 && state.is(Blocks.DIRT)) {
+                        to = Blocks.NETHERRACK;
+                    } else if (tier >= 3 && state.is(Blocks.COBBLESTONE)) {
+                        to = Blocks.BLACKSTONE;
+                    } else if (tier >= 4 && state.is(Blocks.STONE_BRICKS)) {
+                        to = Blocks.NETHER_BRICKS;
+                    } else if (tier >= 4 && state.is(Blocks.TORCH)) {
+                        to = Blocks.SOUL_TORCH;
+                    } else if (tier >= 5 && state.is(Blocks.DEEPSLATE_BRICKS)) {
+                        to = Blocks.POLISHED_BLACKSTONE_BRICKS;
+                    }
+                    if (to != null) level.setBlock(p, to.defaultBlockState(), 2);
+                }
+            }
+        }
+        // The pit: three wide, three deep, with a dark rim.
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) == 2) {
+                    level.setBlock(origin.offset(dx, -1, dz), Blocks.POLISHED_BLACKSTONE.defaultBlockState(), 2);
+                    continue;
+                }
+                for (int dy = -1; dy >= -3; dy--) {
+                    BlockPos p = origin.offset(dx, dy, dz);
+                    if (!Infection.isHeart(level.getBlockState(p))) level.setBlock(p, Blocks.AIR.defaultBlockState(), 2);
+                }
+                level.setBlock(origin.offset(dx, -4, dz), Blocks.SOUL_SAND.defaultBlockState(), 2);
+            }
+        }
     }
 
     /** Rifts last longer the more your base has evolved. */
@@ -192,6 +253,16 @@ public final class Spread {
         if (seconds % 20 == 0) {
             s.essence++;
             s.setDirty();
+        }
+        BlockPos origin = BlockPos.of(s.basePos);
+        if (pit(s) && !s.pitBuilt && level.hasChunkAt(origin)) {
+            s.pitBuilt = true;
+            s.setDirty();
+            finish(level, origin, s.baseLevel);
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                p.sendSystemMessage(Component.literal("[Night Siege] Your base cracks open. "
+                        + "A pit in the middle is where your rifts will open, and the walls turn to Nether stone."));
+            }
         }
         if (s.spreadMode != 2) return;
         for (int i = 0; i < s.hearts.length; i++) {

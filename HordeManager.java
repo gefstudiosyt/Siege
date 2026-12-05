@@ -1641,6 +1641,13 @@ public final class HordeManager {
         /** Never flattens terrain: it only fills open space, ground and earlier base blocks. */
         private static void build(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty,
                                   boolean oritech) {
+            buildRaw(level, origin, tier, difficulty, oritech);
+            // Overlord + Rift mode: the base gets a rift pit and slowly turns into the Nether.
+            Spread.finish(level, origin, tier);
+        }
+
+        private static void buildRaw(ServerLevel level, BlockPos origin, int tier, HordeState.Level difficulty,
+                                     boolean oritech) {
             Block wall = WALLS[Math.min(tier, WALLS.length) - 1];
             // Oritech bases get machine plating floors. Walls stay vanilla so hordes can still attack them.
             Block plating = oritech ? BuiltInRegistries.BLOCK

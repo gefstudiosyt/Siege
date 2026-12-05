@@ -442,6 +442,7 @@ public final class Infection {
         }
         String refusal = Spread.check(s, pos);
         if (refusal != null) return refusal;
+        pos = Spread.riftSpot(s, pos);
         int cost = Trials.heartCost(s, heartCount(s) == 0);
         if (s.essence < cost) return "A new heart needs " + cost + " essence. Kill mutants to get it.";
         s.essence -= cost;
