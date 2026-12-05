@@ -138,6 +138,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                     cols = 3;
                     leave("Infection: " + onOff(NightSiege.OpenMenu.INFECTION), "horde infection");
                     leave("Overlord: " + onOff(NightSiege.OpenMenu.OVERLORD), "horde infection overlord");
+                    stay("EVIL mode: " + onOff(NightSiege.OpenMenu.EVIL), "horde evil");
                     int spread = data.spread();
                     int how = spread & 3;
                     boolean harder = (spread & 4) != 0;

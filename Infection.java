@@ -533,6 +533,7 @@ public final class Infection {
         }
         if (s.infectionWon) return;
         Spread.tick(server, level, s);
+        Evil.tick(server, level, s, players);
         if (heartCount(s) == 0) return;
 
         spread(level, s);

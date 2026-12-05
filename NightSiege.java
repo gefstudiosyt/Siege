@@ -90,7 +90,7 @@ public final class NightSiege implements ModInitializer {
     /** Server to client: show the main menu. info is text lines, flags are the switches. */
     public record OpenMenu(String info, int flags, int day, int spread) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
-        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22, TRIALS = 1 << 23, TRUE_OVERLORD = 1 << 24;
+        public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22, TRIALS = 1 << 23, TRUE_OVERLORD = 1 << 24, EVIL = 1 << 29;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
                 new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
@@ -253,6 +253,8 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), Infection.toggle(ctx.getSource().getServer(), true))))
                                 .then(Commands.literal("boost").executes(ctx ->
                                         reply(ctx.getSource(), Infection.boost(ctx.getSource().getServer())))))
+                        .then(Commands.literal("evil").requires(NightSiege::mayControl)
+                                .executes(ctx -> reply(ctx.getSource(), Evil.toggle(ctx.getSource().getServer()))))
                         .then(Commands.literal("overlord").requires(NightSiege::mayControl)
                                 .then(Commands.literal("upgrade")
                                         .then(Commands.argument("name", StringArgumentType.word())
@@ -639,7 +641,7 @@ public final class NightSiege implements ModInitializer {
                     + (s.overlordMode ? "\n" + Infection.upgradeStatus(s) : "");
         }
         if (s.trial > 0) info += "\nTRIAL " + s.trial + ": " + Trials.name(s.trial);
-        int flags = (s.paused ? OpenMenu.PAUSED : 0)
+        int flags = (s.paused ? OpenMenu.PAUSED : 0) | (s.evilMode ? OpenMenu.EVIL : 0)
                 | (s.overlordWon ? OpenMenu.TRIALS : 0) | (s.trueOverlord ? OpenMenu.TRUE_OVERLORD : 0)
                 | (s.trialsDone << 25)
                 | (s.infection && !s.overlordMode ? OpenMenu.INFECTION : 0)
