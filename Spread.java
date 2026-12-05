@@ -116,6 +116,57 @@ public final class Spread {
         };
     }
 
+    /** Set while the pit itself is doing an upgrade. */
+    static boolean viaPit;
+
+    static final String[] OFFER_NAMES = {"spread", "fortitude", "brood", "corruption", "thorns"};
+
+    private static net.minecraft.world.item.Item[] offerItems() {
+        return new net.minecraft.world.item.Item[]{net.minecraft.world.item.Items.ENDER_PEARL,
+                net.minecraft.world.item.Items.OBSIDIAN, net.minecraft.world.item.Items.BONE,
+                net.minecraft.world.item.Items.MAGMA_BLOCK, net.minecraft.world.item.Items.BLAZE_ROD};
+    }
+
+    /** With Overlord + Rift, upgrades only happen by throwing items into the pit. */
+    private static void offerings(MinecraftServer server, ServerLevel level, HordeState s, BlockPos origin) {
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(origin.offset(-2, -4, -2),
+                origin.offset(3, 1, 3));
+        for (net.minecraft.world.entity.item.ItemEntity entity
+                : level.getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, box)) {
+            net.minecraft.world.item.ItemStack stack = entity.getItem();
+            ServerPlayer near = null;
+            double best = 1e9;
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                double d = p.distanceToSqr(entity);
+                if (d < best) { best = d; near = p; }
+            }
+            if (near == null) continue;
+            String result = null;
+            viaPit = true;
+            try {
+                if (stack.is(net.minecraft.world.item.Items.DIAMOND)) {
+                    result = HordeManager.Base.upgrade(near);
+                } else {
+                    net.minecraft.world.item.Item[] items = offerItems();
+                    for (int i = 0; i < items.length; i++) {
+                        if (stack.is(items[i])) result = Infection.upgrade(server, OFFER_NAMES[i]);
+                    }
+                }
+            } finally {
+                viaPit = false;
+            }
+            if (result == null) continue; // other items just fall in the pit
+            boolean done = result.contains("is now level") || result.contains("evolved");
+            if (done) {
+                stack.shrink(1);
+                if (stack.isEmpty()) entity.discard();
+                level.sendParticles(ParticleTypes.SOUL_FIRE_FLAME, entity.getX(), entity.getY() + 0.5, entity.getZ(),
+                        30, 0.4, 0.4, 0.4, 0.05);
+            }
+            near.sendSystemMessage(Component.literal("[Night Siege] " + result));
+        }
+    }
+
     /** True when Overlord and Rift mode are both on and a base exists. */
     static boolean pit(HordeState s) {
         return s.infection && s.overlordMode && s.trial == 0 && s.spreadMode == 2 && s.baseMode
@@ -264,6 +315,7 @@ public final class Spread {
                         + "A pit in the middle is where your rifts will open, and the walls turn to Nether stone."));
             }
         }
+        if (pit(s) && s.pitBuilt) offerings(server, level, s, origin);
         if (s.spreadMode != 2) return;
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0 || s.heartTimer[i] <= 0) continue;

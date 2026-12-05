@@ -1443,6 +1443,7 @@ public final class HordeManager {
             MinecraftServer server = player.server;
             HordeState s = HordeState.get(server);
             if (!s.baseMode || s.baseLevel == 0) return "Turn base mode on and place a base first.";
+            if (Spread.pit(s) && !Spread.viaPit) return "Throw a diamond into the base pit to upgrade your base.";
             if (busy(server)) return "You cannot upgrade during a horde.";
             if (s.baseLevel >= maxLevel(s)) return "Your base is already a " + FORMS[s.baseLevel - 1] + ", the highest form.";
             if (s.basePoints < cost(s)) return "You need " + cost(s) + " base points. You have " + s.basePoints + ".";

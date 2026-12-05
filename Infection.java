@@ -151,6 +151,7 @@ public final class Infection {
     public static String upgrade(MinecraftServer server, String name) {
         HordeState s = HordeState.get(server);
         if (!s.infection || !s.overlordMode) return "Turn on Overlord mode first.";
+        if (Spread.pit(s) && !Spread.viaPit) return "Throw an offering into the base pit: ender pearl = spread, obsidian = fortitude, bone = brood, magma block = corruption, blaze rod = thorns.";
         int i = java.util.Arrays.asList(UPGRADES).indexOf(name);
         if (i < 0) return "Upgrades: " + String.join(", ", UPGRADES);
         if (s.overlord[i] >= MAX_UPGRADE) return "That upgrade is already at its highest.";
