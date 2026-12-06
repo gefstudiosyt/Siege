@@ -281,7 +281,10 @@ public final class Trials {
             broadcast(server, "You are the TRUE OVERLORD! New heart look, a new servant mutation and a "
                     + "secret eleventh trial are unlocked.");
         }
-        if (n == 11) broadcast(server, "You are THE INFECTION GOD.");
+        if (n == 11) {
+            broadcast(server, "You are THE INFECTION GOD.");
+            Realism.hint(server);
+        }
         s.setDirty();
         for (ServerPlayer p : players) applyTitle(server, p, s);
     }
@@ -313,7 +316,7 @@ public final class Trials {
     }
 
     /** A chat and name-tag title for the True Overlord and the Infection God. */
-    private static void applyTitle(MinecraftServer server, ServerPlayer p, HordeState s) {
+    static void applyTitle(MinecraftServer server, ServerPlayer p, HordeState s) {
         if (!s.trueOverlord) return;
         Scoreboard board = server.getScoreboard();
         PlayerTeam team = board.getPlayerTeam("ns_title");
@@ -321,8 +324,9 @@ public final class Trials {
         // Never pull a player out of a team they chose.
         if (p.getTeam() != null && !"ns_title".equals(p.getTeam().getName())) return;
         boolean god = s.trialsDone >= 11;
-        team.setPlayerPrefix(Component.literal(god ? "[Infection God] " : "[True Overlord] ")
-                .withStyle(god ? ChatFormatting.DARK_RED : ChatFormatting.DARK_PURPLE));
+        boolean lord = s.realism.getBoolean("plague");
+        team.setPlayerPrefix(Component.literal(lord ? "[Plague Lord] " : god ? "[Infection God] " : "[True Overlord] ")
+                .withStyle(god || lord ? ChatFormatting.DARK_RED : ChatFormatting.DARK_PURPLE));
         board.addPlayerToTeam(p.getScoreboardName(), team);
     }
 

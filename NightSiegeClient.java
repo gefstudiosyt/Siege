@@ -27,7 +27,7 @@ public final class NightSiegeClient implements ClientModInitializer {
         private static final int WIDTH = 330, HEIGHT = 236;
         private static final net.minecraft.resources.ResourceLocation BACKGROUND =
                 net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("nightsiege", "textures/gui/menu_bg.png");
-        private static final int GAME = 1, BASE = 2, APOC = 3, INFECT = 4, TRIALS = 5, TEST = 6;
+        private static final int GAME = 1, BASE = 2, APOC = 3, INFECT = 4, TRIALS = 5, TEST = 6, REALISM = 7;
         /** 0 is the home page. */
         private static int tab;
         private static int testDay;
@@ -71,6 +71,7 @@ public final class NightSiegeClient implements ClientModInitializer {
                 int w = 180, x = (width - w) / 2, y = top() + 56;
                 String[][] items = {{"Play", "" + GAME}, {"Base", "" + BASE}, {"Apocalypse", "" + APOC},
                         {"Infection", "" + INFECT}, {flag(NightSiege.OpenMenu.TRIALS) ? "Trials" : "", "" + TRIALS},
+                        {flag(NightSiege.OpenMenu.REALISM_UNLOCKED) ? "Realism" : "", "" + REALISM},
                         {"Testing", "" + TEST}};
                 for (String[] item : items) {
                     if (item[0].isEmpty()) continue;
@@ -162,6 +163,24 @@ public final class NightSiegeClient implements ClientModInitializer {
                         stay("Up: " + name, "horde overlord upgrade " + name);
                     }
                 }
+                case REALISM -> {
+                    cols = 3;
+                    stay("Realism: " + onOff(NightSiege.OpenMenu.REALISM_ON), "horde realism");
+                    for (String name : new String[]{"brute", "hunter", "spitter", "exploder", "guard"}) {
+                        stay("Summon " + name, "horde realism summon " + name);
+                    }
+                    for (String name : new String[]{"spore", "nest", "watcher", "trap"}) {
+                        stay("Build " + name, "horde realism build " + name);
+                    }
+                    for (String name : new String[]{"colossus", "brood", "king", "queen"}) {
+                        stay("Boss " + name, "horde realism boss " + name);
+                    }
+                    stay("Evolve", "horde realism evolve");
+                    stay("Tunnel (40)", "horde realism tunnel");
+                    stay("Possess", "horde realism possess");
+                    stay("Nova", "horde realism nova");
+                    stay("Status", "horde realism status");
+                }
                 case TRIALS -> {
                     cols = 3;
                     int done = (data.flags() >> 25) & 15;
@@ -251,8 +270,8 @@ public final class NightSiegeClient implements ClientModInitializer {
                 g.pose().popPose();
                 return;
             }
-            String[] names = {"", "Play", "Base", "Apocalypse", "Infection", "Trials", "Testing"};
-            String name = names[Math.min(tab, 6)];
+            String[] names = {"", "Play", "Base", "Apocalypse", "Infection", "Trials", "Testing", "Realism"};
+            String name = names[Math.min(tab, 7)];
             g.drawString(font, name, left() + WIDTH / 2 - font.width(name) / 2, top() + 8, 0xFFFF6060);
             // The testing page is full of buttons, so it has no status text.
             if (tab == TEST) return;

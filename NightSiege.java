@@ -91,6 +91,8 @@ public final class NightSiege implements ModInitializer {
     public record OpenMenu(String info, int flags, int day, int spread) implements CustomPacketPayload {
         public static final int APOCALYPSE = 1, BASE_ON = 2, CORE = 4, SUPPLY = 8, ORITECH = 16;
         public static final int INFECTION = 1 << 20, OVERLORD = 1 << 21, PAUSED = 1 << 22, TRIALS = 1 << 23, TRUE_OVERLORD = 1 << 24, EVIL = 1 << 29;
+        /** Realism mode: bit 15 = unlocked, bit 16 = switched on. */
+        public static final int REALISM_UNLOCKED = 1 << 15, REALISM_ON = 1 << 16;
         public static final CustomPacketPayload.Type<OpenMenu> TYPE =
                 new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath("nightsiege", "open_menu"));
         public static final StreamCodec<RegistryFriendlyByteBuf, OpenMenu> CODEC = StreamCodec.of(
@@ -120,6 +122,7 @@ public final class NightSiege implements ModInitializer {
         Trials.register();
         Wasteland.register();
         Infection.register();
+        Realism.register();
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (source.getEntity() instanceof ServerPlayer killer) Rooms.onDeath(entity, killer);
         });
@@ -255,6 +258,26 @@ public final class NightSiege implements ModInitializer {
                                         reply(ctx.getSource(), Infection.boost(ctx.getSource().getServer())))))
                         .then(Commands.literal("evil").requires(NightSiege::mayControl)
                                 .executes(ctx -> reply(ctx.getSource(), Evil.toggle(ctx.getSource().getServer()))))
+                        // Realism mode stays hidden until it has been unlocked.
+                        .then(Commands.literal("realism")
+                                .requires(src -> mayControl(src) && Realism.unlocked(src.getServer()))
+                                .executes(ctx -> reply(ctx.getSource(), Realism.toggle(ctx.getSource().getServer())))
+                                .then(Commands.argument("action", StringArgumentType.word())
+                                        .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                List.of("summon", "build", "boss", "evolve", "tunnel", "possess",
+                                                        "nova", "status"), builder))
+                                        .executes(ctx -> reply(ctx.getSource(), Realism.run(
+                                                ctx.getSource().getPlayerOrException(),
+                                                StringArgumentType.getString(ctx, "action"), "")))
+                                        .then(Commands.argument("what", StringArgumentType.word())
+                                                .suggests((ctx, builder) -> SharedSuggestionProvider.suggest(
+                                                        List.of("brute", "hunter", "spitter", "exploder", "guard",
+                                                                "spore", "nest", "watcher", "trap",
+                                                                "colossus", "brood", "king", "queen"), builder))
+                                                .executes(ctx -> reply(ctx.getSource(), Realism.run(
+                                                        ctx.getSource().getPlayerOrException(),
+                                                        StringArgumentType.getString(ctx, "action"),
+                                                        StringArgumentType.getString(ctx, "what")))))))
                         .then(Commands.literal("overlord").requires(NightSiege::mayControl)
                                 .then(Commands.literal("upgrade")
                                         .then(Commands.argument("name", StringArgumentType.word())
@@ -641,9 +664,11 @@ public final class NightSiege implements ModInitializer {
                     + (s.overlordMode ? "\n" + Infection.upgradeStatus(s) : "");
         }
         if (s.trial > 0) info += "\nTRIAL " + s.trial + ": " + Trials.name(s.trial);
+        if (Realism.unlocked(s)) info += "\n" + Realism.status(s);
         int flags = (s.paused ? OpenMenu.PAUSED : 0) | (s.evilMode ? OpenMenu.EVIL : 0)
                 | (s.overlordWon ? OpenMenu.TRIALS : 0) | (s.trueOverlord ? OpenMenu.TRUE_OVERLORD : 0)
                 | (s.trialsDone << 25)
+                | (Realism.unlocked(s) ? OpenMenu.REALISM_UNLOCKED : 0) | (Realism.on(s) ? OpenMenu.REALISM_ON : 0)
                 | (s.infection && !s.overlordMode ? OpenMenu.INFECTION : 0)
                 | (s.infection && s.overlordMode ? OpenMenu.OVERLORD : 0) | (s.apocalypse ? OpenMenu.APOCALYPSE : 0) | (s.baseMode ? OpenMenu.BASE_ON : 0)
                 | (s.coreMode ? OpenMenu.CORE : 0) | (s.supplyMode ? OpenMenu.SUPPLY : 0)

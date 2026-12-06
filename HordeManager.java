@@ -113,9 +113,11 @@ public final class HordeManager {
         }
 
         Infection.climb();
+        Realism.fastTick(server);
 
         if (++ticks % 20 != 0) return;
         Infection.tick(server, s, players);
+        Realism.tick(server, s, players);
         Missions.tick(server, s, players);
         Extras.tick(server, s, players);
         Perks.tick(server, s, players);

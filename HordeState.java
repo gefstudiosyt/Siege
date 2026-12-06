@@ -93,6 +93,8 @@ public final class HordeState extends SavedData {
     public int spreadMode;
     public boolean hardSpread, spreadRevealed, pitBuilt, castleBase, evilMode;
     public final int[] heartTimer = new int[8];
+    /** Realism mode: everything it saves (unlock, weather, outposts, structures, tunnels, final challenge). */
+    public CompoundTag realism = new CompoundTag();
     public int trial, trialsDone, trialDeadline, spreadLoss;
     public final long[] stations = new long[3];
     public int hordesWon, totalKills, streak, bestStreak, forecastDay;
@@ -179,6 +181,7 @@ public final class HordeState extends SavedData {
         s.evilMode = tag.getBoolean("evilMode");
         s.pitBuilt = tag.getBoolean("pitBuilt");
         s.castleBase = tag.getBoolean("castleBase");
+        s.realism = tag.getCompound("realism");
         s.spreadRevealed = tag.getBoolean("spreadRevealed");
         int[] savedTimers = tag.getIntArray("heartTimer");
         System.arraycopy(savedTimers, 0, s.heartTimer, 0, Math.min(savedTimers.length, s.heartTimer.length));
@@ -293,6 +296,7 @@ public final class HordeState extends SavedData {
         tag.putBoolean("evilMode", evilMode);
         tag.putBoolean("pitBuilt", pitBuilt);
         tag.putBoolean("castleBase", castleBase);
+        tag.put("realism", realism);
         tag.putBoolean("spreadRevealed", spreadRevealed);
         tag.putIntArray("heartTimer", heartTimer.clone());
         tag.putBoolean("trueOverlord", trueOverlord);

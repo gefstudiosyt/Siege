@@ -135,7 +135,7 @@ public final class Infection {
         return s.overlordMode ? s.overlord[upgrade] : 0;
     }
 
-    private static int heartHealth(HordeState s) {
+    static int heartHealth(HordeState s) {
         return (int) ((HEART_HEALTH + 100 * rank(s, 1)) * Trials.heartMult(s) * Spread.castleMult(s));
     }
 
@@ -221,7 +221,7 @@ public final class Infection {
         };
     }
 
-    private static void claim(ServerLevel level, HordeState s, int x, int z) {
+    static void claim(ServerLevel level, HordeState s, int x, int z) {
         if (level.hasChunkAt(new BlockPos(x, 0, z)) && corrupt(level, x, z)) s.infected++;
     }
 
@@ -233,7 +233,9 @@ public final class Infection {
     private static String summon(ServerLevel level, HordeState s, ServerPlayer player) {
         int brood = s.overlord[2];
         int limit = 3 + 3 * brood;
-        if (minions(level, player).size() >= limit) return "You can only control " + limit + " minions.";
+        if (minions(level, player).stream().filter(m -> !m.getTags().contains(Realism.CLASSED)).count() >= limit) {
+            return "You can only control " + limit + " minions.";
+        }
         if (s.essence < 5) return "A minion costs 5 essence.";
         int pick = level.getRandom().nextInt(Math.min(brood, 2) + 1);
         EntityType<? extends Mob> type = pick == 0 ? EntityType.ZOMBIFIED_PIGLIN
@@ -269,6 +271,8 @@ public final class Infection {
     private static void lead(ServerLevel level, List<ServerPlayer> players) {
         for (ServerPlayer player : players) {
             for (Mob minion : minions(level, player)) {
+                // Realism class minions and bosses are led by Realism, not here.
+                if (minion.getTags().contains(Realism.CLASSED)) continue;
                 if (minion.getTags().contains("nightsiege_voidborn")) minion.heal(2f);
                 if (minion.getTarget() instanceof ServerPlayer) minion.setTarget(null);
                 Mob enemy = null;
@@ -558,7 +562,7 @@ public final class Infection {
     private static void spread(ServerLevel level, HordeState s) {
         RandomSource random = level.getRandom();
         int samples = Math.max(1, (int) (Math.max(1, Config.get().infectionSpreadPerSecond)
-                * (2 + rank(s, 0)) / 2 * Trials.spread(s, heartCount(s))));
+                * (2 + rank(s, 0)) / 2 * Trials.spread(s, heartCount(s)) * Realism.spreadMult(s)));
         int maxRadius = (int) ((MAX_RADIUS + 16 * rank(s, 0)) * Trials.radius(s));
         for (int i = 0; i < s.hearts.length; i++) {
             if (s.hearts[i] == 0) continue;
@@ -743,6 +747,7 @@ public final class Infection {
             if (isHeart(level.getBlockState(pos))) Spread.clear(level, pos);
             s.hearts[i] = 0;
             Trials.heartLost(s);
+            Realism.heartLost(server, level, s, pos);
             if (heartCount(s) > 0) {
                 broadcast(server, "A heart has been destroyed!");
             } else {
@@ -815,6 +820,8 @@ public final class Infection {
                                    List<ServerPlayer> players) {
         int percent = percent(s);
         if (percent >= 100) {
+            // Realism mode turns the win into the Final Evolution.
+            if (Realism.finalStart(server, s)) return;
             s.infectionWon = true;
             title(server, "VICTORY");
             broadcast(server, "The world belongs to the infection. You beat the hardest mode!");
